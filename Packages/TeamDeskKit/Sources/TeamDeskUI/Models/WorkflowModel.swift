@@ -186,6 +186,13 @@ public final class WorkflowModel {
     public func assign(_ agentID: String, to stageID: String) { state.updateStage(stageID) { $0.agentID = agentID } }
     public func setResponse(_ text: String, for stageID: String) { state.updateStage(stageID) { $0.enterResponse(text) } }
     func setAllowsEdits(_ allowed: Bool, for stageID: String) { state.updateStage(stageID) { $0.allowsEditsWithoutAsking = allowed } }
+    /// Không gửi khi agent đang chạy: câu trả lời có thể sắp đổi.
+    var canSendFeedback: Bool { activeRun == nil && !activeStage.response.isEmpty && !state.feedbackTargets.isEmpty }
+    func sendFeedback(to stageID: String) {
+        guard canSendFeedback else { return }
+        state.sendFeedback(to: stageID)
+    }
+    func discardFeedback() { state.updateStage(state.activeStageID) { $0.discardFeedback() } }
     func resolvePendingResponse(accept: Bool) {
         state.updateStage(state.activeStageID) { $0.resolvePendingResponse(accept: accept) }
     }

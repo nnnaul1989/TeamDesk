@@ -38,6 +38,63 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
     }
 }
 
+@Suite struct FeedbackTests {
+    private let renderer = PromptRenderer(catalog: .standard)
+
+    private func sent(buildPrompt: String = "Làm: {{a}}") throws -> WorkflowState {
+        var state = try WorkflowState(stages: [
+            stage("a", response: "yêu cầu", done: true), stage("b", prompt: buildPrompt, response: "bản một", done: true),
+            stage("c", response: "lỗi {{a}}", done: true),
+        ], activeStageID: "c")
+        #expect(state.feedbackTargets.map(\.id) == ["b", "a"])
+        state.sendFeedback(to: "b")
+        return state
+    }
+
+    @Test func reopensStagesAndExtendsPrompt() throws {
+        let state = try sent()
+        #expect(state.activeStageID == "b")
+        #expect(state.stages.map(\.isDone) == [true, false, false])
+        let prompt = renderer.render(state.activeStage, in: state)
+        #expect(prompt.hasPrefix("Làm: yêu cầu"))
+        #expect(prompt.contains("chặng “c”\nlỗi {{a}}")) // Chữ trong góp ý không bị thay biến.
+        #expect(prompt.contains("bản một"))
+    }
+
+    @Test func promptThatAlreadyUsesTheSourceIsNotExtended() throws {
+        let state = try sent(buildPrompt: "Góp ý: {{c}}")
+        #expect(renderer.render(state.activeStage, in: state) == "Góp ý: lỗi {{a}}")
+    }
+
+    @Test func usedOnceThenCleared() throws {
+        var answered = try sent()
+        answered.updateStage("b") { $0.receiveResponse("bản hai") }
+        #expect(answered.activeStage.progress.feedback == nil)
+        var completed = try sent()
+        completed.toggleActiveStageDone()
+        #expect(completed.stages[1].progress.feedback == nil)
+        #expect(completed.activeStageID == "c") // Sửa xong thì kiểm tra lại.
+    }
+
+    @Test func ignoresLaterStagesAndEmptyAnswers() throws {
+        var state = try WorkflowState(stages: [stage("a"), stage("b", response: "x")], activeStageID: "a")
+        let before = state
+        state.sendFeedback(to: "b")
+        #expect(state == before)
+        state = try WorkflowState(stages: [stage("a"), stage("b")], activeStageID: "b")
+        state.sendFeedback(to: "a")
+        #expect(state.activeStageID == "b")
+    }
+
+    @Test func survivesRelaunchAndOldDataStillLoads() throws {
+        let state = try sent()
+        let data = try JSONEncoder().encode(state)
+        #expect(try JSONDecoder().decode(WorkflowState.self, from: data) == state)
+        let old = #"{"id":"a","title":"a","detail":"","agentID":"claude","promptTemplate":"","response":"r","isDone":true}"#
+        #expect(try JSONDecoder().decode(HandoffStage.self, from: Data(old.utf8)).progress.feedback == nil)
+    }
+}
+
 @Suite struct PromptRendererTests {
     let renderer = PromptRenderer(catalog: .standard)
 

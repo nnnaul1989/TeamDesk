@@ -45,6 +45,7 @@ struct StageDetailView: View {
             HStack {
                 Button("Copy kết quả", systemImage: "doc.on.doc") { model.copyActiveResponse() }
                     .disabled(model.activeStage.response.isEmpty)
+                feedbackMenu
                 Spacer()
                 Button(model.activeStage.isDone ? "Mở lại chặng" : "Hoàn tất chặng") { model.toggleActiveStageDone() }
                     .buttonStyle(.borderedProminent)
@@ -58,6 +59,28 @@ struct StageDetailView: View {
             Task { await model.review.refresh() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// Bấm thẳng thì gửi về chặng liền trước; mũi tên để chọn chặng khác.
+    @ViewBuilder private var feedbackMenu: some View {
+        let targets = model.state.feedbackTargets
+        if let nearest = targets.first {
+            Menu("Gửi góp ý về chặng \(targets.count)", systemImage: "arrow.uturn.left") {
+                ForEach(Array(targets.enumerated()), id: \.element.id) { offset, target in
+                    Button("Chặng \(targets.count - offset): \(target.title)") { sendFeedback(to: target.id) }
+                }
+            } primaryAction: {
+                sendFeedback(to: nearest.id)
+            }
+            .fixedSize()
+            .disabled(!model.canSendFeedback)
+            .help("Đưa kết quả này vào prompt của chặng trước để làm lại. Chưa chạy ngay.")
+        }
+    }
+
+    private func sendFeedback(to stageID: String) {
+        model.sendFeedback(to: stageID)
+        tab = .handoff
     }
 
     private var header: some View {

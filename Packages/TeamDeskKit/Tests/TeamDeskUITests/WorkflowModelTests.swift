@@ -409,6 +409,27 @@ private struct FakeRunner: AgentRunning {
         #expect(model.review.changeSet == nil)
     }
 
+    @Test func feedbackIsSentToAgentOnceAndKeptWhenRunFails() async {
+        let model = makeModel(runner: FakeRunner { prompt, _ in
+            if prompt.contains("gây lỗi") { throw Failure() }
+            return prompt.contains("còn lỗi X") ? "đã sửa X" : "không thấy góp ý"
+        })
+        model.setProjectFolder(folder)
+        model.select("final")
+        #expect(!model.canSendFeedback) // Chưa có gì để gửi.
+        model.setResponse("gây lỗi", for: "final")
+        model.sendFeedback(to: "build")
+        await model.runActiveStage()?.value
+        #expect(model.activeStage.progress.feedback?.text == "gây lỗi")
+
+        model.select("final")
+        model.setResponse("còn lỗi X", for: "final")
+        model.sendFeedback(to: "build")
+        await model.runActiveStage()?.value
+        #expect(model.activeStage.response == "đã sửa X")
+        #expect(model.activeStage.progress.feedback == nil)
+    }
+
     @Test func resultArrivingWhileEditingSurvivesSave() async {
         let model = makeModel()
         model.setProjectFolder(folder)

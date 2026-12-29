@@ -11,6 +11,13 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
     private var allowsEditing: Bool?
     public private(set) var progress: Progress
 
+    /// Góp ý từ một chặng sau, chờ đưa vào lần chạy kế tiếp của chặng này.
+    public struct Feedback: Codable, Equatable, Sendable {
+        public let sourceID: String
+        public let sourceTitle: String
+        public let text: String
+    }
+
     /// Phần sinh ra khi chạy luồng, tách khỏi nội dung mà người dùng soạn.
     /// Các trường thêm sau bản 1.1 đều tùy chọn để đọc được dữ liệu cũ.
     public struct Progress: Equatable, Sendable {
@@ -22,6 +29,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         public internal(set) var pendingResponse: String?
         /// Đang chờ file kết quả ghi sau thời điểm này.
         public internal(set) var awaitingFileSince: Date?
+        public internal(set) var feedback: Feedback?
     }
 
     public init(
@@ -44,7 +52,10 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
     public var response: String { progress.response }
     public var isDone: Bool {
         get { progress.isDone }
-        set { progress.isDone = newValue }
+        set {
+            progress.isDone = newValue
+            if newValue { progress.feedback = nil }
+        }
     }
 
     // MARK: - Câu trả lời
@@ -58,6 +69,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
 
     /// Kết quả tự về. Không ghi đè chữ người dùng đã nhập mà để chờ họ quyết định.
     public mutating func receiveResponse(_ text: String) {
+        progress.feedback = nil // Agent đã trả lời góp ý này.
         if progress.response.isEmpty || progress.isResponseAutomatic {
             progress.response = text
             progress.isResponseAutomatic = true
@@ -74,6 +86,12 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         }
         progress.pendingResponse = nil
     }
+
+    mutating func receiveFeedback(from source: HandoffStage) {
+        progress.feedback = Feedback(sourceID: source.id, sourceTitle: source.title, text: source.response)
+    }
+
+    public mutating func discardFeedback() { progress.feedback = nil }
 
     /// Chặng đã xong và có câu trả lời thì không nhận thêm, vì chặng sau có thể đã dùng câu trả lời đó.
     public var isAwaitingFile: Bool {
@@ -103,7 +121,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
 extension HandoffStage {
     private enum CodingKeys: String, CodingKey {
         case id, title, detail, agentID, promptTemplate, allowsEditing
-        case response, isDone, isResponseAutomatic, pendingResponse, awaitingFileSince
+        case response, isDone, isResponseAutomatic, pendingResponse, awaitingFileSince, feedback
     }
 
     public init(from decoder: any Decoder) throws {
@@ -119,7 +137,8 @@ extension HandoffStage {
             isDone: try values.decode(Bool.self, forKey: .isDone),
             isResponseAutomatic: try values.decodeIfPresent(Bool.self, forKey: .isResponseAutomatic) ?? false,
             pendingResponse: try values.decodeIfPresent(String.self, forKey: .pendingResponse),
-            awaitingFileSince: try values.decodeIfPresent(Date.self, forKey: .awaitingFileSince)
+            awaitingFileSince: try values.decodeIfPresent(Date.self, forKey: .awaitingFileSince),
+            feedback: try values.decodeIfPresent(Feedback.self, forKey: .feedback)
         )
     }
 
@@ -136,5 +155,6 @@ extension HandoffStage {
         try values.encode(progress.isResponseAutomatic, forKey: .isResponseAutomatic)
         try values.encodeIfPresent(progress.pendingResponse, forKey: .pendingResponse)
         try values.encodeIfPresent(progress.awaitingFileSince, forKey: .awaitingFileSince)
+        try values.encodeIfPresent(progress.feedback, forKey: .feedback)
     }
 }

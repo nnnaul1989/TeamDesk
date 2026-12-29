@@ -40,6 +40,24 @@ public struct PromptRenderer: Sendable {
             guard let source = state.stages.first(where: { $0.id == match.1 }) else { return String(match.0) }
             if match.2 != nil { return catalog.name(for: source.agentID) }
             return source.response.isEmpty ? Self.missingResponse : source.response
-        }
+        } + feedbackSection(for: stage)
+    }
+
+    /// Kèm cả câu trả lời trước, vì mỗi lần chạy agent không nhớ lần trước.
+    private func feedbackSection(for stage: HandoffStage) -> String {
+        guard let feedback = stage.progress.feedback,
+              // Prompt đã tự chèn kết quả của chặng góp ý thì không lặp lại.
+              !stage.promptTemplate.contains("{{\(feedback.sourceID)}}") else { return "" }
+        let previous = stage.response.isEmpty ? "" : "\n\n# Câu trả lời lần trước của bạn\n\(stage.response)"
+        return """
+
+
+        # Đây là lần làm lại theo góp ý
+        Việc ở trên đã được làm một lần. Chỉ sửa những điểm được góp ý dưới đây, không làm lại từ đầu. \
+        Góp ý nào không đúng thì nêu lý do thay vì làm theo.
+
+        ## Góp ý từ chặng “\(feedback.sourceTitle)”
+        \(feedback.text)
+        """ + previous
     }
 }

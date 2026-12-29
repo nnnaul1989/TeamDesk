@@ -56,6 +56,20 @@ public struct WorkflowState: Equatable, Sendable {
         runID.map { "\($0)/\(stageID)" } ?? stageID
     }
 
+    /// Các chặng đứng trước chặng đang chọn, gần nhất trước.
+    public var feedbackTargets: [HandoffStage] { stages.prefix { $0.id != activeStageID }.reversed() }
+
+    /// Gửi câu trả lời của chặng đang chọn về một chặng trước để làm lại, rồi chuyển tới chặng đó.
+    /// Các chặng từ đó tới chặng đang chọn được mở lại, vì kết quả của chúng sẽ cũ đi.
+    public mutating func sendFeedback(to targetID: String) {
+        guard let source = stages.firstIndex(where: { $0.id == activeStageID }),
+              let target = stages[..<source].firstIndex(where: { $0.id == targetID }),
+              !stages[source].response.isEmpty else { return }
+        for index in target...source { stages[index].isDone = false }
+        stages[target].receiveFeedback(from: stages[source])
+        activeStageID = targetID
+    }
+
     /// Hoàn tất chặng hiện tại rồi chuyển tới chặng chưa xong kế tiếp (hết thì vòng về đầu),
     /// hoặc mở lại nếu chặng đã xong.
     public mutating func toggleActiveStageDone() {

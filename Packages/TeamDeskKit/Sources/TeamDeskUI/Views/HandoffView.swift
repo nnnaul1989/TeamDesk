@@ -90,6 +90,18 @@ struct HandoffView: View {
             ? "Nút này chép prompt rồi mở app đã chọn. Trong app đó, dán prompt và gửi; sau đó dán câu trả lời vào khung bên dưới."
             : "Nút này chép prompt rồi mở app đã chọn. Dán và gửi trong app đó; câu trả lời sẽ tự hiện bên dưới khi agent ghi xong file kết quả.")
             .font(.caption).foregroundStyle(.secondary).padding(.top, 5).padding(.bottom, 10)
+        if let feedback = stage.progress.feedback {
+            HStack {
+                Label("Prompt đã kèm góp ý từ “\(feedback.sourceTitle)”", systemImage: "arrow.uturn.left")
+                Spacer()
+                Button("Bỏ góp ý") { model.discardFeedback() }
+                    .disabled(model.activeRun != nil)
+            }
+            .font(.callout).controlSize(.small)
+            .padding(8)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.bottom, 8)
+        }
         if !model.missingPromptStages.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
