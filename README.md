@@ -28,6 +28,8 @@ Chặng, prompt và mẫu riêng sửa ngay trong app: menu **…** cạnh "Lu�
 
 Biến trong prompt: `{{id}}` là kết quả của chặng, `{{id.agent}}` là tên app phụ trách chặng đó.
 
+**Chọn phương án:** app dặn agent ghi câu hỏi cần bạn quyết định vào mục `## Cần bạn chọn` (mẫu trong `DecisionQuestion`). Câu hỏi đúng mẫu hiện thành khung chọn phía trên kết quả. Lựa chọn được kèm vào `{{id}}`, nút **Copy kết quả** và góp ý gửi về chặng trước; câu chưa chọn được ghi rõ là chưa quyết định.
+
 **Vòng sửa lại:** khi chặng kiểm tra thấy lỗi, bấm **Gửi góp ý về chặng…**. App chuyển tới chặng đó và thêm góp ý cùng câu trả lời lần trước vào cuối prompt; bạn xem lại rồi mới chạy. Góp ý được bỏ khi có kết quả mới, khi hoàn tất chặng hoặc khi bấm **Bỏ góp ý**. Nếu prompt đã có sẵn biến của chặng góp ý (ví dụ `{{final}}`) thì app không thêm lần nữa.
 
 ## Nhận kết quả tự động

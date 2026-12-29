@@ -7,6 +7,7 @@ struct StageDetailView: View {
 
     let model: WorkflowModel
     @State private var tab: Tab
+    @State private var confirmingUnanswered = false
 
     init(model: WorkflowModel, tab: Tab = .handoff) {
         self.model = model
@@ -47,12 +48,21 @@ struct StageDetailView: View {
                     .disabled(model.activeStage.response.isEmpty)
                 feedbackMenu
                 Spacer()
-                Button(model.activeStage.isDone ? "Mở lại chặng" : "Hoàn tất chặng") { model.toggleActiveStageDone() }
+                Button(model.activeStage.isDone ? "Mở lại chặng" : "Hoàn tất chặng") {
+                    if !model.activeStage.isDone, !model.activeStage.unansweredQuestions.isEmpty { confirmingUnanswered = true }
+                    else { model.toggleActiveStageDone() }
+                }
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.brandFill)
             }
         }
         .padding(28)
+        .confirmationDialog("Còn \(model.activeStage.unansweredQuestions.count) câu chưa chọn", isPresented: $confirmingUnanswered) {
+            Button("Vẫn hoàn tất") { model.toggleActiveStageDone() }
+            Button("Để mình chọn", role: .cancel) { tab = .handoff }
+        } message: {
+            Text("Chặng sau sẽ được báo là bạn chưa quyết định các câu này.")
+        }
         .task(id: model.activeReviewContext) { await model.review.load(model.activeReviewContext) }
         // Quay lại từ app của agent thì cập nhật ngay.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

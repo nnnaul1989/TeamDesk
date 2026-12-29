@@ -38,6 +38,73 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
     }
 }
 
+@Suite struct DecisionTests {
+    private let answer = """
+    ## Nhận xét
+    - [ ] không phải phương án
+    ## Cần bạn chọn
+    ### **Đồng bộ bằng gì?**
+    Giải thích thêm.
+    - [ ] Git (Khuyên dùng)
+    - [x] **Server** riêng
+    ### Chỉ có một phương án
+    - [ ] A
+    ## Khác
+    ### Không thuộc mục chọn?
+    - [ ] A
+    - [ ] B
+    """
+
+    @Test func readsOnlyWellFormedQuestions() {
+        let questions = DecisionQuestion.parse(answer)
+        #expect(questions.map(\.title) == ["Đồng bộ bằng gì?"])
+        #expect(questions.first?.options == [.init(text: "Git", isRecommended: true), .init(text: "Server riêng", isRecommended: false)])
+        #expect(DecisionQuestion.parse("```\n\(answer)\n```").isEmpty)
+        #expect(DecisionQuestion.parse("Bạn chọn A hay B?").isEmpty)
+        #expect(DecisionQuestion.parse(DecisionQuestion.instruction).count == 1) // Mẫu trong prompt phải tự đọc được.
+    }
+
+    @Test func choiceTravelsWithTheAnswer() throws {
+        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "{{a}}"), stage("c", response: "không hỏi")])
+        let renderer = PromptRenderer(catalog: .standard)
+        let question = try #require(state.stages[0].questions.first)
+        #expect(state.stages[0].unansweredQuestions == [question])
+        #expect(renderer.render(state.stages[1], in: state).contains("Đồng bộ bằng gì? → Chưa quyết định"))
+
+        state.updateStage("a") { $0.decide("Server riêng", for: question) }
+        #expect(state.stages[0].unansweredQuestions.isEmpty)
+        #expect(renderer.render(state.stages[1], in: state).hasSuffix("## Quyết định của người dùng\n- Đồng bộ bằng gì? → Server riêng"))
+        #expect(state.stages[0].response == answer)
+        #expect(state.stages[2].handoffText == "không hỏi")
+        #expect(try JSONDecoder().decode(WorkflowState.self, from: JSONEncoder().encode(state)) == state)
+
+        state.updateStage("a") { $0.decide("  ", for: question) }
+        #expect(state.stages[0].unansweredQuestions == [question])
+    }
+
+    @Test func choiceIsIgnoredOnceQuestionIsGone() throws {
+        var item = stage("a", response: answer)
+        item.decide("Git", for: try #require(item.questions.first))
+        item.enterResponse("viết lại")
+        #expect(item.handoffText == "viết lại")
+        item.enterResponse(answer)
+        #expect(item.handoffText.contains("→ Git"))
+    }
+
+    @Test func feedbackCarriesChoices() throws {
+        var state = try WorkflowState(stages: [stage("a", response: "r"), stage("b", response: answer)], activeStageID: "b")
+        let question = try #require(state.activeStage.questions.first)
+        state.updateStage("b") { $0.decide("ý riêng", for: question) }
+        state.sendFeedback(to: "a")
+        #expect(state.activeStage.progress.feedback?.text.contains("→ ý riêng") == true)
+    }
+
+    @Test func dataSavedBeforeDecisionsStillLoads() throws {
+        let old = #"{"id":"a","title":"a","detail":"","agentID":"claude","promptTemplate":"","response":"r","isDone":true}"#
+        #expect(try JSONDecoder().decode(HandoffStage.self, from: Data(old.utf8)).handoffText == "r")
+    }
+}
+
 @Suite struct FeedbackTests {
     private let renderer = PromptRenderer(catalog: .standard)
 

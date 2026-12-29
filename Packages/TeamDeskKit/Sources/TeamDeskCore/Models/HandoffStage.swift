@@ -30,6 +30,9 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         /// Đang chờ file kết quả ghi sau thời điểm này.
         public internal(set) var awaitingFileSince: Date?
         public internal(set) var feedback: Feedback?
+        /// Lựa chọn của người dùng theo nội dung câu hỏi. Không xóa khi câu trả lời đổi:
+        /// câu nào không còn được hỏi thì bị bỏ qua, câu được hỏi lại thì giữ lựa chọn cũ.
+        var decisions: [String: String] = [:]
     }
 
     public init(
@@ -88,7 +91,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
     }
 
     mutating func receiveFeedback(from source: HandoffStage) {
-        progress.feedback = Feedback(sourceID: source.id, sourceTitle: source.title, text: source.response)
+        progress.feedback = Feedback(sourceID: source.id, sourceTitle: source.title, text: source.handoffText)
     }
 
     public mutating func discardFeedback() { progress.feedback = nil }
@@ -100,6 +103,27 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
 
     public mutating func awaitFile(since date: Date?) {
         progress.awaitingFileSince = date
+    }
+
+    // MARK: - Lựa chọn của người dùng
+
+    public var questions: [DecisionQuestion] { DecisionQuestion.parse(response) }
+    public var unansweredQuestions: [DecisionQuestion] { questions.filter { decision(for: $0) == nil } }
+
+    public func decision(for question: DecisionQuestion) -> String? {
+        progress.decisions[question.id].flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+    }
+
+    public mutating func decide(_ answer: String, for question: DecisionQuestion) {
+        progress.decisions[question.id] = answer
+    }
+
+    /// Câu trả lời kèm lựa chọn của người dùng, để giao cho chặng khác.
+    public var handoffText: String {
+        let questions = questions
+        guard !questions.isEmpty else { return response }
+        let lines = questions.map { "- \($0.title) → \(decision(for: $0) ?? "Chưa quyết định. Đừng tự chọn thay người dùng.")" }
+        return response + "\n\n## Quyết định của người dùng\n" + lines.joined(separator: "\n")
     }
 
     // MARK: - Tiến độ
@@ -121,7 +145,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
 extension HandoffStage {
     private enum CodingKeys: String, CodingKey {
         case id, title, detail, agentID, promptTemplate, allowsEditing
-        case response, isDone, isResponseAutomatic, pendingResponse, awaitingFileSince, feedback
+        case response, isDone, isResponseAutomatic, pendingResponse, awaitingFileSince, feedback, decisions
     }
 
     public init(from decoder: any Decoder) throws {
@@ -138,7 +162,8 @@ extension HandoffStage {
             isResponseAutomatic: try values.decodeIfPresent(Bool.self, forKey: .isResponseAutomatic) ?? false,
             pendingResponse: try values.decodeIfPresent(String.self, forKey: .pendingResponse),
             awaitingFileSince: try values.decodeIfPresent(Date.self, forKey: .awaitingFileSince),
-            feedback: try values.decodeIfPresent(Feedback.self, forKey: .feedback)
+            feedback: try values.decodeIfPresent(Feedback.self, forKey: .feedback),
+            decisions: try values.decodeIfPresent([String: String].self, forKey: .decisions) ?? [:]
         )
     }
 
@@ -156,5 +181,6 @@ extension HandoffStage {
         try values.encodeIfPresent(progress.pendingResponse, forKey: .pendingResponse)
         try values.encodeIfPresent(progress.awaitingFileSince, forKey: .awaitingFileSince)
         try values.encodeIfPresent(progress.feedback, forKey: .feedback)
+        if !progress.decisions.isEmpty { try values.encode(progress.decisions, forKey: .decisions) }
     }
 }

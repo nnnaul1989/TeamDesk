@@ -430,6 +430,19 @@ private struct FakeRunner: AgentRunning {
         #expect(model.activeStage.progress.feedback == nil)
     }
 
+    @Test func agentIsToldHowToAskAndChoiceIsCopied() async throws {
+        let model = makeModel(runner: FakeRunner { prompt, _ in
+            prompt.contains("## Cần bạn chọn") ? "## Cần bạn chọn\n### X?\n- [ ] A\n- [ ] B" : "thiếu mẫu"
+        })
+        model.setProjectFolder(folder)
+        #expect(model.activePrompt.contains("## Cần bạn chọn")) // Cả khi giao việc qua app ngoài.
+        model.select("review")
+        await model.runActiveStage()?.value
+        model.decide("B", for: try #require(model.activeStage.questions.first))
+        model.copyActiveResponse()
+        #expect(fakes.copied.last?.hasSuffix("X? → B") == true)
+    }
+
     @Test func resultArrivingWhileEditingSurvivesSave() async {
         let model = makeModel()
         model.setProjectFolder(folder)

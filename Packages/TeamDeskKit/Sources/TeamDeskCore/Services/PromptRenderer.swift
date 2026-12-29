@@ -1,5 +1,5 @@
 /// Điền biến vào prompt mẫu:
-/// - `{{id}}`: kết quả bàn giao của chặng `id`
+/// - `{{id}}`: kết quả bàn giao của chặng `id`, kèm lựa chọn của người dùng
 /// - `{{id.agent}}`: tên app đang phụ trách chặng đó
 ///
 /// Thay trong một lượt, nên `{{...}}` nằm trong câu trả lời của agent được giữ nguyên văn.
@@ -39,7 +39,7 @@ public struct PromptRenderer: Sendable {
         stage.promptTemplate.replacing(Self.variable) { match in
             guard let source = state.stages.first(where: { $0.id == match.1 }) else { return String(match.0) }
             if match.2 != nil { return catalog.name(for: source.agentID) }
-            return source.response.isEmpty ? Self.missingResponse : source.response
+            return source.response.isEmpty ? Self.missingResponse : source.handoffText
         } + feedbackSection(for: stage)
     }
 
@@ -48,7 +48,7 @@ public struct PromptRenderer: Sendable {
         guard let feedback = stage.progress.feedback,
               // Prompt đã tự chèn kết quả của chặng góp ý thì không lặp lại.
               !stage.promptTemplate.contains("{{\(feedback.sourceID)}}") else { return "" }
-        let previous = stage.response.isEmpty ? "" : "\n\n# Câu trả lời lần trước của bạn\n\(stage.response)"
+        let previous = stage.response.isEmpty ? "" : "\n\n# Câu trả lời lần trước của bạn\n\(stage.handoffText)"
         return """
 
 

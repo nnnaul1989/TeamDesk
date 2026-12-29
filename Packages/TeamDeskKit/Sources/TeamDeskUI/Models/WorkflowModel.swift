@@ -104,10 +104,12 @@ public final class WorkflowModel {
     // MARK: - Đọc
 
     public var activeStage: HandoffStage { state.activeStage }
+    /// Các mục mà app đọc được từ câu trả lời.
+    private static let answerFormat = DecisionQuestion.instruction + ChangeNotes.instruction
     /// Prompt để dán vào app của agent, kèm yêu cầu ghi file kết quả khi đã có thư mục dự án.
     public var activePrompt: String {
         renderer.render(state.activeStage, in: state)
-            + (projectFolder.map { ChangeNotes.instruction + ResultFile.instruction(stageID: state.activeStageID, root: $0) } ?? "")
+            + (projectFolder.map { Self.answerFormat + ResultFile.instruction(stageID: state.activeStageID, root: $0) } ?? "")
     }
     public var canRunActiveAgent: Bool { catalog.agent(id: activeStage.agentID).map(runner.supports) ?? false }
     public var activeAgentName: String { catalog.name(for: state.activeStage.agentID) }
@@ -192,6 +194,7 @@ public final class WorkflowModel {
         guard canSendFeedback else { return }
         state.sendFeedback(to: stageID)
     }
+    func decide(_ answer: String, for question: DecisionQuestion) { state.updateStage(state.activeStageID) { $0.decide(answer, for: question) } }
     func discardFeedback() { state.updateStage(state.activeStageID) { $0.discardFeedback() } }
     func resolvePendingResponse(accept: Bool) {
         state.updateStage(state.activeStageID) { $0.resolvePendingResponse(accept: accept) }
@@ -209,7 +212,7 @@ public final class WorkflowModel {
         if let projectFolder { files.openFolder(projectFolder) }
     }
 
-    public func copyActiveResponse() { clipboard.copy(activeStage.response) }
+    public func copyActiveResponse() { clipboard.copy(activeStage.handoffText) }
 
     /// Copy prompt, đặt mốc theo dõi file nếu chặng chưa có, rồi mở app của agent.
     public func handOffActiveStage() async {
@@ -272,7 +275,7 @@ public final class WorkflowModel {
         let stage = activeStage
         guard activeRun == nil, let root = projectFolder, let agent = catalog.agent(id: stage.agentID), runner.supports(agent) else { return nil }
         let access: AgentAccess = stage.allowsEditsWithoutAsking ? .autoEdit : .ask
-        let prompt = renderer.render(stage, in: state) + ChangeNotes.instruction
+        let prompt = renderer.render(stage, in: state) + Self.answerFormat
         let context = activeReviewContext
         let runID = state.runID
         let run = AgentRun(stageID: stage.id, agentName: agent.name, startedAt: .now)

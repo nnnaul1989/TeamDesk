@@ -16,6 +16,7 @@ struct HandoffView: View {
     private enum PendingPromptAction { case copy, run }
 
     private var stage: HandoffStage { model.activeStage }
+    private var questions: [DecisionQuestion] { stage.questions }
     private var log: AgentLog? { model.logs[stage.id] }
     private var isRunning: Bool { model.activeRun?.stageID == stage.id }
     private var copied: Bool { copiedStageID == stage.id }
@@ -49,6 +50,9 @@ struct HandoffView: View {
             }
             .padding(.top, 14).padding(.bottom, 8)
             if stage.progress.pendingResponse != nil { PendingResponseBar(model: model) }
+            if !questions.isEmpty, !isRunning {
+                DecisionCard(model: model, questions: questions).id(stage.id).padding(.bottom, 8)
+            }
             if showsLog, let log {
                 AgentLogView(log: log, isRunning: isRunning).frame(maxHeight: .infinity)
             } else {
@@ -119,7 +123,8 @@ struct HandoffView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14)
         }
-        .frame(height: 170)
+        // Nhường chỗ cho khung chọn phương án khi cửa sổ thấp.
+        .frame(minHeight: questions.isEmpty ? 170 : 40, maxHeight: questions.isEmpty ? 170 : 100)
         .panel()
     }
 
