@@ -5,6 +5,8 @@ import TeamDeskCore
 struct DecisionCard: View {
     let model: WorkflowModel
     let questions: [DecisionQuestion]
+    /// Cho chính chặng này làm tiếp theo lựa chọn.
+    let followUp: () -> Void
     @State private var page = 0
     /// Thu gọn để đọc câu trả lời khi cửa sổ thấp.
     @State private var isExpanded = true
@@ -32,10 +34,26 @@ struct DecisionCard: View {
             }
             .labelStyle(.titleAndIcon).controlSize(.small)
             if isExpanded { choices }
+            HStack(alignment: .firstTextBaseline) {
+                Text(destination).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(model.runsActiveStageInApp ? "Làm tiếp theo lựa chọn" : "Copy prompt làm tiếp", systemImage: "arrow.forward.circle", action: followUp)
+                    .controlSize(.small)
+                    .disabled(!model.canFollowUpOnDecisions)
+                    .help("Giao lại cho \(model.activeAgentName) ở chính chặng này, kèm câu trả lời trước và lựa chọn của bạn.")
+            }
         }
         .padding(12)
         .background(Theme.brand.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.brand.opacity(0.35), lineWidth: 1))
+    }
+
+    /// Nói rõ lựa chọn đi đâu, vì chỉ chọn thôi thì chưa agent nào làm gì.
+    private var destination: String {
+        guard let next = model.state.nextStage else { return "Đã lưu lựa chọn. Đây là chặng cuối." }
+        return model.state.sendsResult(of: model.activeStage, to: next)
+            ? "Lựa chọn được gửi kèm sang “\(next.title)”."
+            : "“\(next.title)” chưa nhận lựa chọn này vì prompt ở đó không lấy kết quả chặng này."
     }
 
     private var choices: some View {

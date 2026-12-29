@@ -19,7 +19,8 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
         func unused(_ prompt: String, active: String = "c") throws -> String? {
             try WorkflowState(stages: [stage("a"), stage("b"), stage("c", prompt: prompt)], activeStageID: active).unusedPreviousStage?.id
         }
-        #expect(try unused("không có biến") == "b")
+        #expect(try unused("không có biến") == nil) // App tự kèm.
+        #expect(try unused("{{b.agent}}") == nil)
         #expect(try unused("{{a}} {{b.agent}}") == "b") // Tên app không phải kết quả.
         #expect(try unused("{{b}}") == nil)
         #expect(try unused("", active: "a") == nil) // Chặng đầu không có chặng trước.
@@ -27,9 +28,9 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
 
     @Test func insertedResultFollowsLaterDecisions() throws {
         let answer = "Kết quả\n## Cần bạn chọn\n### Màu?\n- [ ] Xanh\n- [ ] Đỏ"
-        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "Làm đi")], activeStageID: "b")
+        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "Làm đi {{c}}"), stage("c")], activeStageID: "b")
         state.insertPreviousResult()
-        #expect(state.activeStage.promptTemplate.hasPrefix("Làm đi\n\n"))
+        #expect(state.activeStage.promptTemplate.hasPrefix("Làm đi {{c}}\n\n"))
         #expect(state.unusedPreviousStage == nil)
         let once = state
         state.insertPreviousResult()
@@ -44,12 +45,63 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
 
     @Test func insertingReplacesAnExactPastedCopyWithoutChangingThePrompt() throws {
         let answer = String(repeating: "Kết quả dài. ", count: 10)
-        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "Trước\n\(answer)\nSau")], activeStageID: "b")
+        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "Trước {{c}}\n\(answer)\nSau"), stage("c")], activeStageID: "b")
         let renderer = PromptRenderer(catalog: .standard)
         let before = renderer.render(state.activeStage, in: state)
         state.insertPreviousResult()
-        #expect(state.activeStage.promptTemplate == "Trước\n{{a}}\nSau")
+        #expect(state.activeStage.promptTemplate == "Trước {{c}}\n{{a}}\nSau")
         #expect(renderer.render(state.activeStage, in: state) == before)
+    }
+
+    private let question = "Kết quả\n## Cần bạn chọn\n### Màu?\n- [ ] Xanh\n- [ ] Đỏ"
+
+    @Test func promptWithoutVariablesGetsLatestPreviousResult() throws {
+        var state = try WorkflowState(stages: [stage("a", response: question), stage("b", prompt: "chữ dán"), stage("c", prompt: "{{a}}")], activeStageID: "b")
+        let renderer = PromptRenderer(catalog: .standard)
+        func prompt() -> String { renderer.render(state.activeStage, in: state) }
+        for choice in ["Xanh", "Đỏ"] {
+            state.updateStage("a") { $0.decide(choice, for: $0.questions[0]) }
+            #expect(prompt().hasPrefix("chữ dán\n\n"))
+            #expect(prompt().hasSuffix("- Màu? → \(choice)"))
+        }
+        #expect(state.sendsResult(of: state.stages[0], to: state.stages[1]))
+        #expect(!state.sendsResult(of: state.stages[1], to: state.stages[2])) // Đã có biến thì theo ý người viết.
+
+        // Đã dán đúng bản mới nhất thì không lặp.
+        let latest = state.stages[0].handoffText
+        state.updateStage("b") { $0.promptTemplate = latest }
+        #expect(prompt() == latest)
+
+        state.updateStage("b") { $0.promptTemplate = "chữ dán"; $0.omitsPreviousResult = true }
+        #expect(prompt() == "chữ dán")
+        #expect(state.unusedPreviousStage == nil) // Người dùng cố ý thì không cảnh báo.
+        #expect(try JSONDecoder().decode(WorkflowState.self, from: JSONEncoder().encode(state)) == state)
+    }
+
+    @Test func readsStagesSavedBeforePreviousResultOption() throws {
+        let old = #"{"id":"a","title":"a","detail":"","agentID":"claude","promptTemplate":"","response":"","isDone":false}"#
+        #expect(try JSONDecoder().decode(HandoffStage.self, from: Data(old.utf8)).omitsPreviousResult == false)
+    }
+
+    @Test func followingUpSendsDecisionsBackToTheSameStage() throws {
+        var state = try WorkflowState(
+            stages: [stage("a", response: "trước", done: true), stage("b", prompt: "việc gốc", response: question, done: true), stage("c", response: "đã kiểm tra", done: true)],
+            activeStageID: "b"
+        )
+        state.updateStage("b") { $0.decide("Đỏ", for: $0.questions[0]) }
+        state.followUpOnDecisions()
+        #expect(state.stages.map(\.isDone) == [true, false, false])
+        #expect(state.stages[2].response == "đã kiểm tra")
+
+        let renderer = PromptRenderer(catalog: .standard)
+        let prompt = renderer.render(state.activeStage, in: state)
+        #expect(prompt.contains("# Làm tiếp theo quyết định của người dùng"))
+        #expect(prompt.contains("- Màu? → Đỏ"))
+        #expect(prompt.hasSuffix(question))
+
+        state.updateStage("b") { $0.enterResponse(""); $0.receiveResponse("xong") }
+        #expect(!state.activeStage.isFollowingUpOnDecisions)
+        #expect(!renderer.render(state.activeStage, in: state).contains("Làm tiếp"))
     }
 
     @Test func builtInWorkflowUsesEveryPreviousResult() {

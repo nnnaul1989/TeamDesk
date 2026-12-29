@@ -218,6 +218,18 @@ public final class WorkflowModel {
         state.sendFeedback(to: stageID)
     }
     func decide(_ answer: String, for question: DecisionQuestion) { state.updateStage(state.activeStageID) { $0.decide(answer, for: question) } }
+    /// Đã chọn đủ và không có agent nào đang chạy.
+    var canFollowUpOnDecisions: Bool {
+        activeRun == nil && !isHandingOff && !activeStage.questions.isEmpty && activeStage.unansweredQuestions.isEmpty
+    }
+    /// Agent chạy được ngay trong app; nếu không thì phải copy prompt sang app của agent.
+    var runsActiveStageInApp: Bool { canRunActiveAgent && projectFolder != nil }
+    /// Chỉ chuẩn bị prompt; nơi gọi quyết định chạy hay copy.
+    func followUpOnDecisions() {
+        guard canFollowUpOnDecisions else { return }
+        state.followUpOnDecisions()
+    }
+    func setOmitsPreviousResult(_ omits: Bool) { state.updateStage(state.activeStageID) { $0.omitsPreviousResult = omits } }
     func insertPreviousResult() { state.insertPreviousResult() }
     func discardFeedback() { state.updateStage(state.activeStageID) { $0.discardFeedback() } }
     func resolvePendingResponse(accept: Bool) {

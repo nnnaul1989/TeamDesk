@@ -9,6 +9,8 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
     public var promptTemplate: String
     /// Tự cho phép sửa file khi chạy từ Team Desk. Trống nghĩa là hỏi từng lần.
     private var allowsEditing: Bool?
+    /// Người dùng đã tắt việc tự kèm kết quả chặng liền trước. Trống nghĩa là vẫn kèm.
+    private var omitsPrevious: Bool?
     public private(set) var progress: Progress
 
     /// Góp ý từ một chặng sau, chờ đưa vào lần chạy kế tiếp của chặng này.
@@ -50,6 +52,12 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
     public var allowsEditsWithoutAsking: Bool {
         get { allowsEditing ?? false }
         set { allowsEditing = newValue }
+    }
+
+    /// Không tự kèm kết quả chặng liền trước vào prompt, xem `WorkflowState.attachedPreviousStage`.
+    public var omitsPreviousResult: Bool {
+        get { omitsPrevious ?? false }
+        set { omitsPrevious = newValue ? true : nil }
     }
 
     public var response: String { progress.response }
@@ -94,6 +102,14 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         progress.feedback = Feedback(sourceID: source.id, sourceTitle: source.title, text: source.handoffText)
     }
 
+    /// Làm tiếp chính chặng này theo lựa chọn của người dùng. Lưu như một góp ý từ chính nó
+    /// để được bỏ đúng lúc như góp ý: có kết quả mới, hoàn tất chặng hoặc người dùng bỏ.
+    mutating func followUpOnDecisions() {
+        progress.feedback = Feedback(sourceID: id, sourceTitle: title, text: decisionSummary)
+    }
+
+    public var isFollowingUpOnDecisions: Bool { progress.feedback?.sourceID == id }
+
     public mutating func discardFeedback() { progress.feedback = nil }
 
     /// Chặng đã xong và có câu trả lời thì không nhận thêm, vì chặng sau có thể đã dùng câu trả lời đó.
@@ -120,10 +136,14 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
 
     /// Câu trả lời kèm lựa chọn của người dùng, để giao cho chặng khác.
     public var handoffText: String {
-        let questions = questions
-        guard !questions.isEmpty else { return response }
-        let lines = questions.map { "- \($0.title) → \(decision(for: $0) ?? "Chưa quyết định. Đừng tự chọn thay người dùng.")" }
-        return response + "\n\n## Quyết định của người dùng\n" + lines.joined(separator: "\n")
+        let summary = decisionSummary
+        return summary.isEmpty ? response : response + "\n\n## Quyết định của người dùng\n" + summary
+    }
+
+    var decisionSummary: String {
+        questions
+            .map { "- \($0.title) → \(decision(for: $0) ?? "Chưa quyết định. Đừng tự chọn thay người dùng.")" }
+            .joined(separator: "\n")
     }
 
     /// Biến lấy `handoffText` của chặng này trong prompt, xem `PromptRenderer`.
@@ -169,7 +189,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
 
 extension HandoffStage {
     private enum CodingKeys: String, CodingKey {
-        case id, title, detail, agentID, promptTemplate, allowsEditing
+        case id, title, detail, agentID, promptTemplate, allowsEditing, omitsPrevious
         case response, isDone, isResponseAutomatic, pendingResponse, awaitingFileSince, feedback, decisions
     }
 
@@ -181,6 +201,7 @@ extension HandoffStage {
         agentID = try values.decode(String.self, forKey: .agentID)
         promptTemplate = try values.decode(String.self, forKey: .promptTemplate)
         allowsEditing = try values.decodeIfPresent(Bool.self, forKey: .allowsEditing)
+        omitsPrevious = try values.decodeIfPresent(Bool.self, forKey: .omitsPrevious)
         progress = Progress(
             response: try values.decode(String.self, forKey: .response),
             isDone: try values.decode(Bool.self, forKey: .isDone),
@@ -200,6 +221,7 @@ extension HandoffStage {
         try values.encode(agentID, forKey: .agentID)
         try values.encode(promptTemplate, forKey: .promptTemplate)
         try values.encodeIfPresent(allowsEditing, forKey: .allowsEditing)
+        try values.encodeIfPresent(omitsPrevious, forKey: .omitsPrevious)
         try values.encode(progress.response, forKey: .response)
         try values.encode(progress.isDone, forKey: .isDone)
         try values.encode(progress.isResponseAutomatic, forKey: .isResponseAutomatic)

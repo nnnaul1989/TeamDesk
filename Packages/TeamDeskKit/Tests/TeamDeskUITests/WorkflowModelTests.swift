@@ -139,7 +139,7 @@ private struct FakeRunner: AgentRunning {
         model.setResponse("phân tích mới", for: "analyze")
         model.select("review")
         var stages = model.state.stages
-        stages[1].promptTemplate = "chữ dán cố định"
+        stages[1].promptTemplate = "chữ dán cố định {{build}}"
         model.applyEdits(stages)
         #expect(model.state.unusedPreviousStage?.id == "analyze")
         model.insertPreviousResult()
@@ -469,6 +469,35 @@ private struct FakeRunner: AgentRunning {
         await model.runActiveStage()?.value
         #expect(model.activeStage.response == "đã sửa X")
         #expect(model.activeStage.progress.feedback == nil)
+    }
+
+    @Test func followingUpRunsTheSameStageThenNextStageGetsTheResult() async throws {
+        let model = makeModel(runner: FakeRunner { prompt, _ in
+            prompt.contains("- X? → B") ? "đã làm B" : "## Cần bạn chọn\n### X?\n- [ ] A\n- [ ] B"
+        })
+        model.setProjectFolder(folder)
+        var stages = model.state.stages
+        stages[3].promptTemplate = "chữ dán cũ"
+        model.applyEdits(stages)
+        model.select("build")
+        model.assign("claude", to: "build")
+        await model.runActiveStage()?.value
+        #expect(!model.canFollowUpOnDecisions) // Chưa chọn.
+        model.followUpOnDecisions()
+        #expect(model.activeStage.progress.feedback == nil)
+
+        model.decide("B", for: try #require(model.activeStage.questions.first))
+        #expect(model.canFollowUpOnDecisions)
+        #expect(model.runsActiveStageInApp)
+        model.followUpOnDecisions()
+        await model.runActiveStage()?.value
+        #expect(model.activeStage.response == "đã làm B")
+        #expect(model.activeStage.progress.feedback == nil)
+
+        model.select("final")
+        await model.handOffActiveStage()
+        #expect(fakes.copied.last?.contains("đã làm B") == true)
+        #expect(!model.runsActiveStageInApp) // Antigravity thì copy prompt.
     }
 
     @Test func agentIsToldHowToAskAndChoiceIsCopied() async throws {

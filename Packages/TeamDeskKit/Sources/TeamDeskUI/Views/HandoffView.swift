@@ -51,7 +51,7 @@ struct HandoffView: View {
             .padding(.top, 14).padding(.bottom, 8)
             if stage.progress.pendingResponse != nil { PendingResponseBar(model: model) }
             if !questions.isEmpty, !isRunning {
-                DecisionCard(model: model, questions: questions).id(stage.id).padding(.bottom, 8)
+                DecisionCard(model: model, questions: questions, followUp: followUp).id(stage.id).padding(.bottom, 8)
             }
             if showsLog, let log {
                 AgentLogView(log: log, isRunning: isRunning).frame(maxHeight: .infinity)
@@ -90,9 +90,13 @@ struct HandoffView: View {
             .font(.caption).foregroundStyle(.secondary).padding(.top, 5).padding(.bottom, 10)
         if let feedback = stage.progress.feedback {
             HStack {
-                Label("Prompt đã kèm góp ý từ “\(feedback.sourceTitle)”", systemImage: "arrow.uturn.left")
+                if stage.isFollowingUpOnDecisions {
+                    Label("Prompt đã kèm lựa chọn của bạn để làm tiếp", systemImage: "arrow.forward.circle")
+                } else {
+                    Label("Prompt đã kèm góp ý từ “\(feedback.sourceTitle)”", systemImage: "arrow.uturn.left")
+                }
                 Spacer()
-                Button("Bỏ góp ý") { model.discardFeedback() }
+                Button(stage.isFollowingUpOnDecisions ? "Bỏ làm tiếp" : "Bỏ góp ý") { model.discardFeedback() }
                     .disabled(model.activeRun != nil)
             }
             .font(.callout).controlSize(.small)
@@ -100,6 +104,7 @@ struct HandoffView: View {
             .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             .padding(.bottom, 8)
         }
+        previousResultStatus
         if let previous = model.state.unusedPreviousStage {
             HStack {
                 Label("Prompt chưa có kết quả và lựa chọn từ “\(previous.title)”", systemImage: "exclamationmark.triangle.fill")
@@ -133,6 +138,36 @@ struct HandoffView: View {
         // Nhường chỗ cho khung chọn phương án khi cửa sổ thấp.
         .frame(minHeight: questions.isEmpty ? 170 : 40, maxHeight: questions.isEmpty ? 170 : 100)
         .panel()
+    }
+
+    /// Cho biết app có tự kèm kết quả chặng trước không, và cho đổi.
+    @ViewBuilder private var previousResultStatus: some View {
+        if let previous = model.state.feedbackTargets.first {
+            if stage.omitsPreviousResult {
+                previousResultRow("Không kèm kết quả từ “\(previous.title)”", symbol: "link.badge.plus", button: "Kèm lại", omits: false)
+            } else if model.state.attachedPreviousStage(for: stage.id) != nil {
+                previousResultRow(
+                    previous.response.isEmpty
+                        ? "Sẽ tự kèm kết quả từ “\(previous.title)” khi có"
+                        : "Đã tự kèm kết quả và lựa chọn từ “\(previous.title)”",
+                    symbol: "link", button: "Không kèm", omits: true
+                )
+            }
+        }
+    }
+
+    private func previousResultRow(_ text: String, symbol: String, button: String, omits: Bool) -> some View {
+        HStack(spacing: 6) {
+            Label(text, systemImage: symbol).foregroundStyle(.secondary)
+            Button(button) { model.setOmitsPreviousResult(omits) }.buttonStyle(.link)
+        }
+        .font(.caption).padding(.bottom, 7)
+    }
+
+    private func followUp() {
+        guard model.canFollowUpOnDecisions else { return }
+        model.followUpOnDecisions()
+        if model.runsActiveStageInApp { runRequested() } else { request(.copy) }
     }
 
     private func request(_ action: PendingPromptAction) {

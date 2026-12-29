@@ -75,10 +75,38 @@ public struct WorkflowState: Equatable, Sendable {
         runID.map { "\($0)/\(stageID)" } ?? stageID
     }
 
-    /// Chặng liền trước, nếu prompt của chặng đang chọn không lấy kết quả của nó.
+    /// Chặng liền trước được app tự kèm kết quả vào prompt của `stageID`.
+    /// Chỉ kèm khi prompt không lấy kết quả chặng nào; có biến rồi thì theo đúng ý người viết prompt.
+    public func attachedPreviousStage(for stageID: String) -> HandoffStage? {
+        guard let index = stages.firstIndex(where: { $0.id == stageID }), index > 0,
+              !stages[index].omitsPreviousResult,
+              !PromptRenderer.usesAnyResult(in: stages[index].promptTemplate, stages: stages) else { return nil }
+        return stages[index - 1]
+    }
+
+    /// Chặng kế tiếp chặng đang chọn.
+    public var nextStage: HandoffStage? {
+        stages.firstIndex { $0.id == activeStageID }.flatMap { stages.indices.contains($0 + 1) ? stages[$0 + 1] : nil }
+    }
+
+    /// Prompt của `target` có nhận kết quả và lựa chọn của `source` không.
+    public func sendsResult(of source: HandoffStage, to target: HandoffStage) -> Bool {
+        target.promptTemplate.contains(source.resultVariable) || attachedPreviousStage(for: target.id)?.id == source.id
+    }
+
+    /// Chuẩn bị cho chặng đang chọn làm tiếp theo lựa chọn của người dùng.
+    /// Các chặng sau được mở lại, vì kết quả của chúng sẽ cũ đi.
+    public mutating func followUpOnDecisions() {
+        guard let index = stages.firstIndex(where: { $0.id == activeStageID }), !stages[index].questions.isEmpty else { return }
+        for later in stages[index...].indices { stages[later].isDone = false }
+        stages[index].followUpOnDecisions()
+    }
+
+    /// Chặng liền trước, nếu prompt của chặng đang chọn có lấy kết quả chặng khác nhưng thiếu chặng này.
     /// Khi đó câu trả lời và lựa chọn ở chặng trước không tới được agent của chặng này.
     public var unusedPreviousStage: HandoffStage? {
-        guard let previous = feedbackTargets.first,
+        guard let previous = feedbackTargets.first, !activeStage.omitsPreviousResult,
+              attachedPreviousStage(for: activeStageID) == nil,
               !activeStage.promptTemplate.contains(previous.resultVariable) else { return nil }
         return previous
     }
