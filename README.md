@@ -36,12 +36,18 @@ Cả hai cách đều cần chọn thư mục dự án. Kết quả tự về kh
 
 **Chạy trong app (Claude, Codex).** App gọi lệnh `claude` và `codex` đã đăng nhập sẵn trên máy, mỗi lúc một agent.
 
-| | Mặc định | Khi bật "Cho sửa file" |
+| | Mặc định | Khi bật "Tự cho phép sửa file" |
 |---|---|---|
-| Claude | Chỉ đọc và tìm kiếm | Sửa file trong dự án, không chạy được lệnh (kể cả test) |
-| Codex | Sandbox chỉ đọc | Sửa file và chạy lệnh trong sandbox của dự án |
+| Sửa file trong dự án | Hỏi trước | Không hỏi |
+| Lệnh cần thêm quyền | Hỏi trước | Hỏi trước |
 
-Trong lúc chạy, mục **Tiến trình** hiện từng bước (đọc, tìm, sửa file, chạy lệnh, lời nhắn). Phần đọc sự kiện nằm trong `AgentEventParser`; tiến trình không được lưu khi thoát app.
+Lệnh nào cần thêm quyền do CLI quyết định. Claude hỏi trước các lệnh có thể thay đổi máy. Codex tự chạy những lệnh sandbox cho phép và hỏi khi cần vượt sandbox; sandbox này cho ghi vào thư mục tạm của máy.
+
+Khi được hỏi, bạn chọn **Từ chối**, **Cho phép**, hoặc cho phép luôn các việc tương tự trong lượt chạy đó (`PermissionMemory`). Agent đứng chờ tới khi bạn trả lời. File ngoài dự án luôn phải hỏi từng lần.
+
+`ClaudeSession` và `CodexSession` dịch giao thức của từng CLI. Hai chỗ dễ hỏng khi CLI cập nhật: `codex app-server` còn được ghi là thử nghiệm, và tùy chọn `--permission-prompt-tool stdio` của Claude không có trong `claude --help`.
+
+Trong lúc chạy, mục **Tiến trình** hiện từng bước (đọc, tìm, sửa file, chạy lệnh, lời nhắn). Tiến trình không được lưu khi thoát app. Codex chạy bằng phiên tạm nên lượt chạy không hiện trong app Codex.
 
 Hướng dẫn chung cho agent nằm ở `AGENTS.md`; `CLAUDE.md` chỉ trỏ tới file đó.
 
@@ -57,6 +63,10 @@ Lần đầu bấm **Copy prompt & mở app** ở mỗi chặng, app chụp lạ
 - Bỏ qua `.git`, `node_modules`, `build`, `dist`… (danh sách trong `SnapshotChangeTracker`) và symlink.
 - File như `.env`, `.pem`, `.key` chỉ báo có đổi, không lưu và không hiện nội dung.
 - Không hiện diff cho file trên 1 MB hoặc không phải văn bản. Tối đa 20.000 file.
+
+**Khôi phục về mốc** (từng file hoặc cả chặng) luôn hỏi trước và liệt kê tên file. File thêm sau mốc được chuyển vào Thùng rác; file bị sửa hay xóa được ghi lại nội dung cũ, nên mất thay đổi sau mốc. Không khôi phục được file mà mốc không lưu nội dung (quá lớn, không phải văn bản, có thể chứa bí mật); khi đó chỉ khôi phục được từng file còn lại.
+
+**Dọn snapshot:** mỗi lần mở app, mốc quá 7 ngày ngoài lượt hiện tại bị xóa. Bắt đầu lượt mới xóa mốc của các lượt trước. Menu **…** có mục dọn toàn bộ.
 
 ## Build và test
 

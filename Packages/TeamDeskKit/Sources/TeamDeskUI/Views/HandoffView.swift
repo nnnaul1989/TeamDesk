@@ -10,6 +10,10 @@ struct HandoffView: View {
     @State private var copyCount = 0
     @State private var editing = false
     @State private var showsLog = false
+    @State private var confirmMissing = false
+    @State private var pendingAction: PendingPromptAction?
+
+    private enum PendingPromptAction { case copy, run }
 
     private var stage: HandoffStage { model.activeStage }
     private var log: AgentLog? { model.logs[stage.id] }
@@ -18,35 +22,12 @@ struct HandoffView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Label("Prompt cho \(model.activeAgentName)", systemImage: "text.alignleft").font(.headline)
-                Spacer()
-                Button("Sửa prompt", systemImage: "pencil") { editing = true }
-                Button {
-                    copiedStageID = stage.id
-                    copyCount += 1
-                    Task { await model.handOffActiveStage() }
-                } label: {
-                    Label(copied ? "Đã copy" : "Copy prompt & mở app", systemImage: copied ? "checkmark" : "arrow.up.forward.app")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.brandFill)
-                .disabled(model.isHandingOff)
+            if let pending = model.pendingPermission, pending.stageID == stage.id {
+                PermissionCard(pending: pending, decide: model.decidePermission)
+            } else {
+                promptSection
             }
-            Text(model.projectFolder == nil
-                ? "Nút này chép prompt rồi mở app đã chọn. Trong app đó, dán prompt và gửi; sau đó dán câu trả lời vào khung bên dưới."
-                : "Nút này chép prompt rồi mở app đã chọn. Dán và gửi trong app đó; câu trả lời sẽ tự hiện bên dưới khi agent ghi xong file kết quả.")
-                .font(.caption).foregroundStyle(.secondary).padding(.top, 5).padding(.bottom, 10)
-            ScrollView {
-                Text(model.activePrompt)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-            }
-            .frame(height: 170)
-            .panel()
-            AutomationBar(model: model).padding(.top, 10)
+            AutomationBar(model: model, runRequested: { request(.run) }).padding(.top, 10)
 
             HStack {
                 if log == nil {
@@ -78,10 +59,71 @@ struct HandoffView: View {
         .onChange(of: isRunning, initial: true) { showsLog = isRunning }
         .onChange(of: stage.id) { showsLog = isRunning }
         .sheet(isPresented: $editing) { WorkflowEditorView(model: model) }
+        .confirmationDialog("Prompt còn thiếu kết quả", isPresented: $confirmMissing, titleVisibility: .visible) {
+            Button("Vẫn gửi") { performPendingAction() }
+            Button("Hủy", role: .cancel) { pendingAction = nil }
+        } message: {
+            Text("Các chặng chưa có kết quả: \(model.missingPromptStages.map(\.title).joined(separator: ", ")).")
+        }
         .task(id: copyCount) {
             guard copyCount > 0 else { return }
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { copiedStageID = nil }
+        }
+    }
+
+    @ViewBuilder private var promptSection: some View {
+        HStack {
+            Label("Prompt cho \(model.activeAgentName)", systemImage: "text.alignleft").font(.headline)
+            Spacer()
+            Button("Sửa prompt", systemImage: "pencil") { editing = true }
+            Button {
+                request(.copy)
+            } label: {
+                Label(copied ? "Đã copy" : "Copy prompt & mở app", systemImage: copied ? "checkmark" : "arrow.up.forward.app")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.brandFill)
+            .disabled(model.isHandingOff)
+        }
+        Text(model.projectFolder == nil
+            ? "Nút này chép prompt rồi mở app đã chọn. Trong app đó, dán prompt và gửi; sau đó dán câu trả lời vào khung bên dưới."
+            : "Nút này chép prompt rồi mở app đã chọn. Dán và gửi trong app đó; câu trả lời sẽ tự hiện bên dưới khi agent ghi xong file kết quả.")
+            .font(.caption).foregroundStyle(.secondary).padding(.top, 5).padding(.bottom, 10)
+        if !model.missingPromptStages.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text("Chưa có kết quả từ:")
+                ForEach(model.missingPromptStages) { missing in
+                    Button(missing.title) { model.select(missing.id) }.buttonStyle(.link).font(.caption)
+                }
+            }
+            .font(.caption).foregroundStyle(.orange).padding(.bottom, 7)
+        }
+        ScrollView {
+            Text(model.activePrompt)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+        }
+        .frame(height: 170)
+        .panel()
+    }
+
+    private func request(_ action: PendingPromptAction) {
+        pendingAction = action
+        if model.missingPromptStages.isEmpty { performPendingAction() }
+        else { confirmMissing = true }
+    }
+
+    private func performPendingAction() {
+        let action = pendingAction
+        pendingAction = nil
+        switch action {
+        case .copy: copiedStageID = stage.id; copyCount += 1; Task { await model.handOffActiveStage() }
+        case .run: model.runActiveStage()
+        case nil: break
         }
     }
 

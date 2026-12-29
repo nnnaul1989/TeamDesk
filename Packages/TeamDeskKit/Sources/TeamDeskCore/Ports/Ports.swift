@@ -52,16 +52,21 @@ public protocol ResultReceiving: Sendable {
 }
 
 public enum AgentAccess: Sendable {
-    case readOnly, editFiles
+    /// Hỏi trước mỗi lần sửa file.
+    case ask
+    /// Tự sửa file trong dự án; những việc khác vẫn hỏi.
+    case autoEdit
 }
 
 /// Chạy agent không cần mở app của nó. Hủy `Task` thì agent phải dừng.
 public protocol AgentRunning: Sendable {
     func supports(_ agent: Agent) -> Bool
     /// `onEvent` được gọi lần lượt trong lúc chạy, từ luồng bất kỳ. Trả về câu trả lời cuối cùng.
+    /// Agent dừng chờ cho tới khi `onPermission` trả lời.
     func run(
         _ agent: Agent, prompt: String, in root: URL, access: AgentAccess,
-        onEvent: @escaping @Sendable (AgentEvent) -> Void
+        onEvent: @escaping @Sendable (AgentEvent) -> Void,
+        onPermission: @escaping @Sendable (PermissionRequest) async -> PermissionDecision
     ) async throws -> String
 }
 
@@ -73,4 +78,12 @@ public protocol ChangeTracking: Sendable {
     /// `nil` khi chặng chưa có mốc cho thư mục này.
     func changes(stageID: String, root: URL) async throws -> ChangeSet?
     func diff(for change: FileChange, stageID: String, root: URL) async throws -> FileDiff
+    /// Khôi phục các file về mốc; file được thêm sau mốc thì chuyển vào Thùng rác.
+    /// Trả về đường dẫn thất bại; vẫn xử lý các file còn lại.
+    func restore(_ changes: [FileChange], stageID: String, root: URL) async -> [String]
+    func unrestorablePaths(_ changes: [FileChange], stageID: String, root: URL) async -> [String]
+    /// Xóa các mốc, trừ mốc của `stageIDs` trong thư mục `root`.
+    /// Có `olderThan` thì chỉ xóa mốc đặt trước thời điểm đó.
+    func pruneSnapshots(keeping stageIDs: [String], root: URL?, olderThan: Date?) async throws
+    func snapshotStorageSize() async -> Int64
 }

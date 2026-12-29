@@ -36,13 +36,29 @@ private struct Failure: LocalizedError {
 
 private actor FakeTracker: ChangeTracking {
     var captures: [String] = []
-    func captureBaseline(stageID: String, root: URL) { captures.append(stageID) }
-    func hasBaseline(stageID: String, root: URL) -> Bool { captures.contains(stageID) }
+    private var stored: Set<String> = []
+    func captureBaseline(stageID: String, root: URL) {
+        captures.append(stageID)
+        stored.insert(stageID)
+    }
+    func hasBaseline(stageID: String, root: URL) -> Bool { stored.contains(stageID) }
     func changes(stageID: String, root: URL) -> ChangeSet? {
-        guard captures.contains(stageID) else { return nil }
+        guard stored.contains(stageID) else { return nil }
         return ChangeSet(baselineDate: .distantPast, changes: [.init(path: "\(stageID).txt", kind: .modified)])
     }
     func diff(for change: FileChange, stageID: String, root: URL) -> FileDiff { .unavailable(change.path) }
+    var restored: [String] = []
+    var pruned: [[String]] = []
+    func restore(_ changes: [FileChange], stageID: String, root: URL) -> [String] {
+        restored += changes.map { "\(stageID):\($0.path)" }
+        return changes.map(\.path).filter { $0 == "hỏng.txt" }
+    }
+    func unrestorablePaths(_ changes: [FileChange], stageID: String, root: URL) -> [String] { [] }
+    func pruneSnapshots(keeping stageIDs: [String], root: URL?, olderThan: Date?) {
+        pruned.append(stageIDs)
+        stored.formIntersection(stageIDs)
+    }
+    func snapshotStorageSize() -> Int64 { 0 }
 }
 
 private actor FakeInbox: ResultReceiving {
@@ -55,8 +71,11 @@ private actor FakeInbox: ResultReceiving {
 
 private struct FakeRunner: AgentRunning {
     var answer: @Sendable (String, AgentAccess) async throws -> String = { prompt, _ in prompt }
+    var asks: [PermissionRequest] = []
+    var decided: @Sendable (PermissionDecision) -> Void = { _ in }
     func supports(_ agent: Agent) -> Bool { agent.id != "antigravity" }
-    func run(_ agent: Agent, prompt: String, in root: URL, access: AgentAccess, onEvent: @escaping @Sendable (AgentEvent) -> Void) async throws -> String {
+    func run(_ agent: Agent, prompt: String, in root: URL, access: AgentAccess, onEvent: @escaping @Sendable (AgentEvent) -> Void, onPermission: @escaping @Sendable (PermissionRequest) async -> PermissionDecision) async throws -> String {
+        for request in asks { decided(await onPermission(request)) }
         onEvent(.step(.init(id: "1", kind: .read, detail: "a.swift", status: .running)))
         onEvent(.finished(id: "1", failed: false))
         onEvent(.step(.init(id: "2", kind: .command, detail: "ls", status: .running)))
@@ -261,7 +280,7 @@ private struct FakeRunner: AgentRunning {
     }
 
     @Test func runDeliversToItsStageWithChosenAccess() async {
-        let model = makeModel(runner: FakeRunner { _, access in access == .editFiles ? "sửa" : "đọc" })
+        let model = makeModel(runner: FakeRunner { _, access in access == .autoEdit ? "tự sửa" : "hỏi" })
         #expect(!model.canRunActiveAgent)
         model.setProjectFolder(folder)
         model.select("build")
@@ -269,15 +288,15 @@ private struct FakeRunner: AgentRunning {
         #expect(model.runActiveStage() == nil) // Mỗi lúc một agent.
         model.select("review")
         await first?.value
-        #expect(model.state.stages[2].response == "đọc")
+        #expect(model.state.stages[2].response == "hỏi")
         #expect(model.activeStage.response.isEmpty)
         #expect(model.activeRun == nil)
         #expect(await tracker.captures == ["build"])
 
         model.select("build")
-        model.setCanEditFiles(true, for: "build")
+        model.setAllowsEdits(true, for: "build")
         await model.runActiveStage()?.value
-        #expect(model.activeStage.response == "sửa")
+        #expect(model.activeStage.response == "tự sửa")
         #expect(model.logs["build"]?.steps.map(\.status) == [.done, .stopped])
         #expect(model.review.changeSet == nil) // Chưa mở chặng nào để xem.
     }
@@ -297,6 +316,97 @@ private struct FakeRunner: AgentRunning {
         await task?.value
         #expect(slow.notice == nil)
         #expect(slow.activeRun == nil)
+    }
+
+    private func waitForPermission(_ model: WorkflowModel, id: String) async throws {
+        for _ in 0..<500 where model.pendingPermission?.request.id != id { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(model.pendingPermission?.request.id == id)
+    }
+
+    @Test func permissionWaitsForUserAndRemembersSimilar() async throws {
+        let (decisions, sink) = AsyncStream.makeStream(of: PermissionDecision.self)
+        let asks = [
+            PermissionRequest(id: "1", kind: .edit, detail: "a"),
+            PermissionRequest(id: "2", kind: .edit, detail: "b"), // Đã cho phép mọi lần sửa.
+            PermissionRequest(id: "3", kind: .edit, detail: "/ngoài", isOutsideProject: true),
+            PermissionRequest(id: "4", kind: .command, detail: "ls"),
+        ]
+        let model = makeModel(runner: FakeRunner(answer: { _, _ in "xong" }, asks: asks, decided: { sink.yield($0) }))
+        model.setProjectFolder(folder)
+        model.select("review")
+        for _ in 0..<2 { // Lượt chạy sau phải hỏi lại từ đầu.
+            let run = model.runActiveStage()
+            try await waitForPermission(model, id: "1")
+            model.decidePermission(.allowSimilar)
+            try await waitForPermission(model, id: "3")
+            model.decidePermission(.deny)
+            try await waitForPermission(model, id: "4")
+            model.decidePermission(.allow)
+            await run?.value
+            #expect(model.pendingPermission == nil)
+        }
+        sink.finish()
+        var received: [PermissionDecision] = []
+        for await decision in decisions { received.append(decision) }
+        #expect(received == [.allowSimilar, .allow, .deny, .allow, .allowSimilar, .allow, .deny, .allow])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingAnswersPendingPermission() async throws {
+        let model = makeModel(runner: FakeRunner(
+            answer: { _, _ in try Task.checkCancellation(); return "" },
+            asks: [.init(id: "1", kind: .command, detail: "ls"), .init(id: "2", kind: .command, detail: "pwd")]
+        ))
+        model.setProjectFolder(folder)
+        model.select("review")
+        let run = model.runActiveStage()
+        try await waitForPermission(model, id: "1")
+        model.cancelRun()
+        await run?.value
+        #expect(model.pendingPermission == nil)
+        #expect(model.activeRun == nil)
+    }
+
+    @Test func restoreUsesTheFilesShownInTheDialog() async throws {
+        let model = makeModel()
+        model.setProjectFolder(folder)
+        #expect(model.restoreRequest(for: []) == nil)
+        let request = try #require(model.restoreRequest(for: [.init(path: "a.txt", kind: .modified), .init(path: "hỏng.txt", kind: .added)]))
+        #expect(request.summary.contains("• a.txt") && request.summary.contains("Thùng rác vì được thêm sau mốc:\n• hỏng.txt"))
+
+        await model.restore(request)
+        #expect(await tracker.restored == ["analyze:a.txt", "analyze:hỏng.txt"])
+        #expect(model.notice?.contains("Đã khôi phục 1 file") == true && model.notice?.contains("hỏng.txt") == true)
+
+        model.select("build") // Hộp xác nhận của chặng cũ không được áp dụng cho chặng khác.
+        await model.restore(request)
+        #expect(await tracker.restored.count == 2)
+    }
+
+    @Test func nothingIsRestoredOrCleanedWhileAgentRuns() async throws {
+        let model = makeModel(runner: FakeRunner(asks: [.init(id: "1", kind: .command, detail: "ls")]))
+        model.setProjectFolder(folder)
+        model.select("review")
+        let request = try #require(model.restoreRequest(for: [.init(path: "a.txt", kind: .modified)]))
+        let run = model.runActiveStage()
+        try await waitForPermission(model, id: "1")
+        await model.restore(request)
+        await model.pruneAllSnapshots()
+        #expect(await tracker.restored.isEmpty)
+        #expect(await tracker.pruned.isEmpty)
+        model.decidePermission(.deny)
+        await run?.value
+    }
+
+    @Test func cleanupKeepsCurrentRunAndRefreshesList() async {
+        let model = makeModel()
+        model.setProjectFolder(folder)
+        await model.handOffActiveStage()
+        await model.review.load(model.activeReviewContext)
+        await model.pruneOldSnapshotsOnLaunch()
+        #expect(await tracker.pruned.last == model.state.stages.map(\.id)) // Luồng cũ không có mã lượt.
+        #expect(model.review.changeSet != nil)
+        await model.pruneAllSnapshots()
+        #expect(model.review.changeSet == nil)
     }
 
     @Test func resultArrivingWhileEditingSurvivesSave() async {

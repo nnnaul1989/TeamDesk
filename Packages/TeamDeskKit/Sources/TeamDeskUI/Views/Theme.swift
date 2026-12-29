@@ -30,3 +30,8 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.separator, lineWidth: 1))
     }
 }
+
+/// Binding cho hộp thoại đang mở khi `item` có giá trị; đóng hộp thoại thì xóa giá trị.
+@MainActor func isPresent<T: Sendable>(_ item: Binding<T?>) -> Binding<Bool> {
+    Binding { item.wrappedValue != nil } set: { if !$0 { item.wrappedValue = nil } }
+}

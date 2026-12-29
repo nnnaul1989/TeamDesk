@@ -30,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runner: CommandLineAgentRunner()
     )
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await model.pruneOldSnapshotsOnLaunch() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let run = model.activeRun else { return .terminateNow }
         let alert = NSAlert()

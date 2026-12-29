@@ -7,7 +7,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
     public var agentID: String
     /// Có thể chứa `{{id}}` và `{{id.agent}}`; xem `PromptRenderer`.
     public var promptTemplate: String
-    /// Cho agent sửa file khi chạy từ Team Desk. Trống nghĩa là chỉ đọc.
+    /// Tự cho phép sửa file khi chạy từ Team Desk. Trống nghĩa là hỏi từng lần.
     private var allowsEditing: Bool?
     public private(set) var progress: Progress
 
@@ -36,7 +36,7 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         progress = Progress(response: response, isDone: isDone)
     }
 
-    public var canEditFiles: Bool {
+    public var allowsEditsWithoutAsking: Bool {
         get { allowsEditing ?? false }
         set { allowsEditing = newValue }
     }

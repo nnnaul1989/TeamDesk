@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TeamDeskCore
 
@@ -28,6 +29,10 @@ public struct RootView: View {
                 await model.checkResultFiles()
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+        .onChange(of: model.pendingPermission) { _, pending in
+            // Nảy icon ở Dock khi bạn đang ở app khác.
+            if pending != nil { NSApp.requestUserAttention(.criticalRequest) }
         }
         .alert("Team Desk", isPresented: Binding(
             get: { model.notice != nil },

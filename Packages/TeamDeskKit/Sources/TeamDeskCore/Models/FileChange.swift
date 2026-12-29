@@ -45,4 +45,12 @@ public struct DiffLine: Identifiable, Equatable, Sendable {
     public let text: String
     public let oldNumber: Int?
     public let newNumber: Int?
+
+    public init(id: Int, kind: Kind, text: String, oldNumber: Int?, newNumber: Int?) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.oldNumber = oldNumber
+        self.newNumber = newNumber
+    }
 }

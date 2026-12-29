@@ -4,6 +4,8 @@ import TeamDeskCore
 struct ChangesView: View {
     let model: WorkflowModel
     @State private var confirmingReset = false
+    @State private var restoring: RestoreRequest?
+    @State private var blockedRestorePaths: Set<String> = []
 
     private var review: ChangeReviewModel { model.review }
 
@@ -14,6 +16,16 @@ struct ChangesView: View {
                 Button("Đặt lại mốc", role: .destructive) { Task { await review.resetBaseline() } }
             } message: {
                 Text("Danh sách thay đổi hiện tại của chặng này sẽ mất. File trong dự án không bị đụng tới.")
+            }
+            .confirmationDialog("Khôi phục \(restoring?.changes.count ?? 0) file về mốc?", isPresented: isPresent($restoring), presenting: restoring) { request in
+                Button("Khôi phục", role: .destructive) { Task { await model.restore(request) } }
+                Button("Hủy", role: .cancel) {}
+            } message: { request in
+                Text(request.summary)
+            }
+            .task(id: review.changeSet) {
+                guard let context = model.activeReviewContext, let changes = review.changeSet?.changes else { blockedRestorePaths = []; return }
+                blockedRestorePaths = Set(await review.unrestorablePaths(changes, in: context))
             }
     }
 
@@ -30,6 +42,10 @@ struct ChangesView: View {
         } else if let set = review.changeSet {
             VStack(alignment: .leading, spacing: 10) {
                 toolbar(set)
+                if !blockedRestorePaths.isEmpty {
+                    Label("Không thể khôi phục cả chặng: thiếu nội dung cũ hoặc đường dẫn không an toàn cho \(blockedRestorePaths.count) file.", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if set.changes.isEmpty {
                     ContentUnavailableView("Chưa có file nào thay đổi", systemImage: "checkmark.circle",
                                            description: Text("Danh sách tự cập nhật khi bạn quay lại Team Desk."))
@@ -68,6 +84,10 @@ struct ChangesView: View {
                 .disabled(review.selected == nil || review.selected?.kind == .deleted)
             Button("Hiện trong Finder", systemImage: "folder") { review.revealSelected() }
                 .disabled(review.selected == nil)
+            Button("Khôi phục file…", systemImage: "arrow.uturn.backward") { restoring = review.selected.flatMap { model.restoreRequest(for: [$0]) } }
+                .disabled(model.activeRun != nil || review.selected == nil || blockedRestorePaths.contains(review.selected?.path ?? ""))
+            Button("Khôi phục chặng…", systemImage: "arrow.uturn.backward") { restoring = model.restoreRequest(for: set.changes) }
+                .disabled(model.activeRun != nil || set.changes.isEmpty || !blockedRestorePaths.isEmpty)
             Menu("Thêm", systemImage: "ellipsis") {
                 Button("Làm mới") { Task { await review.refresh() } }
                 Button("Đặt lại mốc…") { confirmingReset = true }
@@ -129,9 +149,7 @@ private struct DiffView: View {
             switch diff {
             case .lines(let lines):
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(lines) { row($0) }
-                    }
+                    DiffLines(lines: lines)
                 }
             case .unavailable(let reason):
                 Text(reason).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
@@ -140,6 +158,16 @@ private struct DiffView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct DiffLines: View {
+    let lines: [DiffLine]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(lines) { row($0) }
+        }
     }
 
     private func row(_ line: DiffLine) -> some View {

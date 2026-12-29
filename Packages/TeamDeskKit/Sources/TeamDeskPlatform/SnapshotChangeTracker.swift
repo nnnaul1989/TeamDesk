@@ -15,10 +15,14 @@ public actor SnapshotChangeTracker: ChangeTracking {
     public enum TrackerError: LocalizedError {
         case unreadableFolder(String)
         case tooManyFiles(Int)
+        case unrestorable
+        case unsafePath
         public var errorDescription: String? {
             switch self {
             case .unreadableFolder(let path): "Không đọc được thư mục \(path). Kiểm tra thư mục còn tồn tại và app có quyền truy cập."
             case .tooManyFiles(let limit): "Thư mục có hơn \(limit) file. Hãy chọn thư mục con cụ thể hơn."
+            case .unrestorable: "Không có nội dung cũ đầy đủ để khôi phục file này."
+            case .unsafePath: "Đường dẫn file nằm ngoài thư mục dự án."
             }
         }
     }
@@ -26,6 +30,8 @@ public actor SnapshotChangeTracker: ChangeTracking {
     private struct FileRecord: Codable {
         var size: Int
         var modified: Date
+        /// `nil` với mốc do bản cũ lưu.
+        var permissions: Int?
         /// `nil` khi file quá lớn, nhạy cảm hoặc không phải văn bản.
         var content: Data?
     }
@@ -43,11 +49,17 @@ public actor SnapshotChangeTracker: ChangeTracking {
 
     private let storage: URL
     private let limits: Limits
+    private let moveToTrash: @Sendable (URL) throws -> Void
     private var cache: [URL: Baseline] = [:]
 
-    public init(storage: URL = .applicationSupportDirectory.appending(path: "Team Desk/Snapshots"), limits: Limits = Limits()) {
+    public init(
+        storage: URL = .applicationSupportDirectory.appending(path: "Team Desk/Snapshots"),
+        limits: Limits = Limits(),
+        moveToTrash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) {
         self.storage = storage
         self.limits = limits
+        self.moveToTrash = moveToTrash
     }
 
     // MARK: - ChangeTracking
@@ -115,6 +127,70 @@ public actor SnapshotChangeTracker: ChangeTracking {
         return lines.isEmpty ? .unavailable("Không có dòng nào khác (file trống hoặc chỉ khác ký tự không hiển thị).") : .lines(lines)
     }
 
+    public func restore(_ changes: [FileChange], stageID: String, root: URL) async -> [String] {
+        guard let baseline = try? loadBaseline(stageID: stageID, root: root) else { return changes.map(\.path) }
+        var failures: [String] = []
+        for change in changes {
+            do {
+                let target = try safeTarget(change.path, root: root)
+                switch change.kind {
+                case .added:
+                    // Danh sách có thể đã cũ: file có trong mốc thì không phải file mới.
+                    guard baseline.files[change.path] == nil else { throw TrackerError.unrestorable }
+                    if FileManager.default.fileExists(atPath: target.path) { try moveToTrash(target) }
+                case .modified, .deleted:
+                    guard let record = baseline.files[change.path], let content = record.content else { throw TrackerError.unrestorable }
+                    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    _ = try safeTarget(change.path, root: root)
+                    try content.write(to: target, options: .atomic)
+                    if let permissions = record.permissions {
+                        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path)
+                    }
+                }
+            } catch { failures.append(change.path) }
+        }
+        return failures
+    }
+
+    public func unrestorablePaths(_ changes: [FileChange], stageID: String, root: URL) async -> [String] {
+        guard let baseline = try? loadBaseline(stageID: stageID, root: root) else { return changes.map(\.path) }
+        return changes.compactMap { change in
+            let record = baseline.files[change.path]
+            let hasSource = change.kind == .added ? record == nil : record?.content != nil
+            return hasSource && (try? safeTarget(change.path, root: root)) != nil ? nil : change.path
+        }
+    }
+
+    public func pruneSnapshots(keeping stageIDs: [String], root: URL?, olderThan: Date?) async throws {
+        guard FileManager.default.fileExists(atPath: storage.path) else { return }
+        // So theo tên file nên giữ được cả mốc do bản cũ lưu.
+        let kept = Set(root.map { root in stageIDs.map { location(stageID: $0, root: root).lastPathComponent } } ?? [])
+        cache = [:]
+        for url in try FileManager.default.contentsOfDirectory(at: storage, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey]) {
+            let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
+            guard url.pathExtension == "plist", values.isRegularFile == true, !kept.contains(url.lastPathComponent) else { continue }
+            if let olderThan, values.contentModificationDate ?? .distantPast >= olderThan { continue }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
+    public func snapshotStorageSize() async -> Int64 {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: storage, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return 0 }
+        return urls.reduce(Int64(0)) { total, url in
+            guard url.pathExtension == "plist", let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true else { return total }
+            return total + Int64(values.fileSize ?? 0)
+        }
+    }
+
+    private func safeTarget(_ path: String, root: URL) throws -> URL {
+        let rootURL = root.standardizedFileURL.resolvingSymlinksInPath()
+        guard !path.hasPrefix("/"), !(path as NSString).pathComponents.contains("..") else { throw TrackerError.unsafePath }
+        let target = rootURL.appending(path: path).standardizedFileURL
+        let resolved = target.resolvingSymlinksInPath()
+        guard resolved.path == rootURL.path || resolved.path.hasPrefix(rootURL.path + "/") else { throw TrackerError.unsafePath }
+        return target
+    }
+
     // MARK: - Đọc thư mục
 
     private func scan(_ root: URL) throws -> [String: FileRecord] {
@@ -136,7 +212,8 @@ public actor SnapshotChangeTracker: ChangeTracking {
                 guard files.count < limits.files else { throw TrackerError.tooManyFiles(limits.files) }
                 files[path] = FileRecord(
                     size: attributes[.size] as? Int ?? 0,
-                    modified: attributes[.modificationDate] as? Date ?? .distantPast
+                    modified: attributes[.modificationDate] as? Date ?? .distantPast,
+                    permissions: attributes[.posixPermissions] as? Int
                 )
             default:
                 break // Bỏ qua symlink để không đi ra ngoài thư mục dự án.

@@ -55,6 +55,14 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
         #expect(prompt.contains("Phân tích từ Claude:\n\(PromptRenderer.missingResponse)"))
         #expect(!prompt.contains("Antigravity"))
     }
+
+    @Test func reportsUniqueMissingResponseStagesButSkipsAgentVariables() throws {
+        let stages = [stage("done", response: "đã xong"), stage("empty", prompt: "", response: ""), stage("target", prompt: "{{done}} {{empty}} {{empty}} {{empty.agent}} {{unknown}}")]
+        let missing = PromptRenderer.missingResponses(in: stages[2].promptTemplate, stages: stages)
+        #expect(missing.map(\.id) == ["empty"])
+        #expect(PromptRenderer.missingResponses(in: "{{done}} {{done.agent}}", stages: stages).isEmpty)
+        #expect(PromptRenderer.missingResponses(in: "không có biến", stages: stages).isEmpty)
+    }
 }
 
 @Suite struct LineDiffTests {

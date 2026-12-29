@@ -4,6 +4,7 @@ import TeamDeskCore
 /// Trạng thái nhận kết quả tự động và nút chạy agent ngay trong Team Desk.
 struct AutomationBar: View {
     let model: WorkflowModel
+    let runRequested: () -> Void
 
     private var stage: HandoffStage { model.activeStage }
 
@@ -11,19 +12,19 @@ struct AutomationBar: View {
         HStack(spacing: 12) {
             if let run = model.activeRun, run.stageID == stage.id {
                 ProgressView().controlSize(.small)
-                Text("\(run.agentName) đang chạy")
+                Text(model.pendingPermission == nil ? "\(run.agentName) đang chạy" : "\(run.agentName) đang chờ bạn cho phép")
                 Text(run.startedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 Button("Dừng", systemImage: "stop.fill") { model.cancelRun() }
             } else {
                 if model.canRunActiveAgent {
-                    Button("Chạy bằng \(model.activeAgentName)", systemImage: "play.fill") { model.runActiveStage() }
+                    Button("Chạy bằng \(model.activeAgentName)", systemImage: "play.fill", action: runRequested)
                         .disabled(model.projectFolder == nil || model.activeRun != nil)
-                    Toggle("Cho sửa file", isOn: Binding(
-                        get: { stage.canEditFiles },
-                        set: { model.setCanEditFiles($0, for: stage.id) }
+                    Toggle("Tự cho phép sửa file", isOn: Binding(
+                        get: { stage.allowsEditsWithoutAsking },
+                        set: { model.setAllowsEdits($0, for: stage.id) }
                     ))
-                    .help("Tắt: agent chỉ đọc. Bật: agent được sửa file trong thư mục dự án.")
+                    .help("Tắt: hỏi bạn trước mỗi lần sửa file. Bật: tự sửa file trong thư mục dự án. Lệnh cần quyền thì luôn hỏi.")
                 }
                 Spacer()
                 status.font(.caption).foregroundStyle(.secondary)

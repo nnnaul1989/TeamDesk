@@ -8,6 +8,31 @@ public struct AgentRun: Equatable, Sendable {
     public let startedAt: Date
 }
 
+public struct PendingPermission: Equatable, Sendable {
+    public let stageID: String
+    public let agentName: String
+    public let request: PermissionRequest
+}
+
+/// Việc khôi phục đang chờ xác nhận. Giữ cố định danh sách file và chặng lúc bấm nút,
+/// vì danh sách trên màn hình có thể tự làm mới trong lúc hộp xác nhận đang mở.
+struct RestoreRequest: Equatable {
+    let changes: [FileChange]
+    let context: ReviewContext
+
+    var summary: String {
+        func section(_ title: String, _ files: [FileChange]) -> String? {
+            guard !files.isEmpty else { return nil }
+            let more = files.count > 8 ? "\n… và \(files.count - 8) file khác" : ""
+            return title + "\n" + files.prefix(8).map { "• \($0.path)" }.joined(separator: "\n") + more
+        }
+        return [
+            section("Ghi lại nội dung tại mốc, mất mọi thay đổi sau đó:", changes.filter { $0.kind != .added }),
+            section("Chuyển vào Thùng rác vì được thêm sau mốc:", changes.filter { $0.kind == .added }),
+        ].compactMap { $0 }.joined(separator: "\n\n")
+    }
+}
+
 /// Nối luật trong `WorkflowState` với giao diện và các dịch vụ hệ thống.
 @MainActor
 @Observable
@@ -20,6 +45,8 @@ public final class WorkflowModel {
     public private(set) var isHandingOff = false
     /// Mỗi lúc chỉ chạy một agent, để hai agent không cùng sửa một thư mục.
     public private(set) var activeRun: AgentRun?
+    /// Câu hỏi quyền đang chờ người dùng trả lời.
+    public private(set) var pendingPermission: PendingPermission?
     /// Tiến trình lần chạy gần nhất của từng chặng. Không lưu xuống đĩa.
     private(set) var logs: [String: AgentLog] = [:]
 
@@ -33,6 +60,8 @@ public final class WorkflowModel {
     @ObservationIgnored private let files: any FileOpening
     @ObservationIgnored private let inbox: any ResultReceiving
     @ObservationIgnored private let runner: any AgentRunning
+    @ObservationIgnored private var permissionReply: CheckedContinuation<PermissionDecision, Never>?
+    @ObservationIgnored private var permissionMemory = PermissionMemory()
     @ObservationIgnored private var runTask: Task<Void, Never>?
     @ObservationIgnored private let renderer: PromptRenderer
     @ObservationIgnored private let saveDelay: Duration
@@ -82,6 +111,7 @@ public final class WorkflowModel {
     }
     public var canRunActiveAgent: Bool { catalog.agent(id: activeStage.agentID).map(runner.supports) ?? false }
     public var activeAgentName: String { catalog.name(for: state.activeStage.agentID) }
+    public var missingPromptStages: [HandoffStage] { PromptRenderer.missingResponses(in: state.activeStage.promptTemplate, stages: state.stages) }
     public var projectFolder: URL? { state.projectPath.map { URL(filePath: $0, directoryHint: .isDirectory) } }
 
     /// Ngữ cảnh theo dõi file của chặng đang chọn; `nil` khi chưa chọn thư mục.
@@ -101,6 +131,40 @@ public final class WorkflowModel {
         cancelRun()
         logs = [:]
         attempt { try state.start(from: template) }
+        Task { await pruneSnapshotsOutsideCurrentRun(olderThan: nil) }
+    }
+
+    /// Xóa mọi mốc, kể cả của chặng hiện tại. Agent đang chạy thì không dọn, vì mốc của nó đang được dùng.
+    func pruneAllSnapshots() async {
+        guard activeRun == nil else { return }
+        do {
+            try await review.pruneSnapshots()
+        } catch {
+            notice = "Không dọn được snapshot. \(error.localizedDescription)"
+        }
+    }
+
+    public func pruneOldSnapshotsOnLaunch() async {
+        await pruneSnapshotsOutsideCurrentRun(olderThan: .now.addingTimeInterval(-7 * 24 * 60 * 60))
+    }
+
+    private func pruneSnapshotsOutsideCurrentRun(olderThan: Date?) async {
+        try? await review.pruneSnapshots(keeping: state.stages.map { state.trackingID(for: $0.id) }, root: projectFolder, olderThan: olderThan)
+    }
+
+    func restoreRequest(for changes: [FileChange]) -> RestoreRequest? {
+        guard !changes.isEmpty else { return nil }
+        return activeReviewContext.map { RestoreRequest(changes: changes, context: $0) }
+    }
+
+    func restore(_ request: RestoreRequest) async {
+        guard activeRun == nil, request.context == activeReviewContext else {
+            notice = "Chưa khôi phục: agent đang chạy hoặc bạn đã chuyển sang chặng khác."
+            return
+        }
+        let failures = await review.restore(request.changes, in: request.context)
+        let restored = "Đã khôi phục \(request.changes.count - failures.count) file về mốc."
+        notice = failures.isEmpty ? restored : restored + "\n\nKhông khôi phục được: \(failures.joined(separator: ", "))"
     }
 
     func saveAsTemplate(named name: String) {
@@ -121,7 +185,7 @@ public final class WorkflowModel {
     public func toggleActiveStageDone() { state.toggleActiveStageDone() }
     public func assign(_ agentID: String, to stageID: String) { state.updateStage(stageID) { $0.agentID = agentID } }
     public func setResponse(_ text: String, for stageID: String) { state.updateStage(stageID) { $0.enterResponse(text) } }
-    func setCanEditFiles(_ allowed: Bool, for stageID: String) { state.updateStage(stageID) { $0.canEditFiles = allowed } }
+    func setAllowsEdits(_ allowed: Bool, for stageID: String) { state.updateStage(stageID) { $0.allowsEditsWithoutAsking = allowed } }
     func resolvePendingResponse(accept: Bool) {
         state.updateStage(state.activeStageID) { $0.resolvePendingResponse(accept: accept) }
     }
@@ -200,12 +264,13 @@ public final class WorkflowModel {
     func runActiveStage() -> Task<Void, Never>? {
         let stage = activeStage
         guard activeRun == nil, let root = projectFolder, let agent = catalog.agent(id: stage.agentID), runner.supports(agent) else { return nil }
-        let access: AgentAccess = stage.canEditFiles ? .editFiles : .readOnly
-        let prompt = renderer.render(stage, in: state) + (access == .editFiles ? ChangeNotes.instruction : "")
+        let access: AgentAccess = stage.allowsEditsWithoutAsking ? .autoEdit : .ask
+        let prompt = renderer.render(stage, in: state) + ChangeNotes.instruction
         let context = activeReviewContext
         let runID = state.runID
         let run = AgentRun(stageID: stage.id, agentName: agent.name, startedAt: .now)
         activeRun = run
+        permissionMemory = PermissionMemory()
         logs[stage.id] = AgentLog()
         state.updateStage(stage.id) {
             $0.isDone = false
@@ -218,7 +283,11 @@ public final class WorkflowModel {
             let (events, sink) = AsyncStream.makeStream(of: AgentEvent.self)
             let logging = Task { for await event in events { logs[stage.id]?.apply(event) } }
             do {
-                let answer = try await runner.run(agent, prompt: prompt, in: root, access: access) { sink.yield($0) }
+                let answer = try await runner.run(agent, prompt: prompt, in: root, access: access) {
+                    sink.yield($0)
+                } onPermission: { [weak self] request in
+                    await self?.askPermission(request, for: run) ?? .deny
+                }
                 if runID == state.runID { state.updateStage(stage.id) { $0.receiveResponse(answer) } }
             } catch {
                 // Người dùng tự dừng thì không cần báo lỗi.
@@ -239,7 +308,27 @@ public final class WorkflowModel {
     }
 
     /// `activeRun` chỉ về `nil` khi agent đã dừng hẳn.
-    public func cancelRun() { runTask?.cancel() }
+    public func cancelRun() {
+        runTask?.cancel()
+        decidePermission(.deny) // Để agent không đứng chờ câu trả lời.
+    }
+
+    private func askPermission(_ request: PermissionRequest, for run: AgentRun) async -> PermissionDecision {
+        if Task.isCancelled { return .deny }
+        if permissionMemory.allows(request) { return .allow }
+        return await withCheckedContinuation { continuation in
+            permissionReply = continuation
+            pendingPermission = PendingPermission(stageID: run.stageID, agentName: run.agentName, request: request)
+        }
+    }
+
+    func decidePermission(_ decision: PermissionDecision) {
+        guard let reply = permissionReply, let pending = pendingPermission else { return }
+        if decision == .allowSimilar { permissionMemory.remember(pending.request) }
+        permissionReply = nil
+        pendingPermission = nil
+        reply.resume(returning: decision)
+    }
 
     // MARK: - Lưu
 

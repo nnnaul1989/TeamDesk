@@ -102,6 +102,23 @@ public final class ChangeReviewModel {
         }
     }
 
+    func restore(_ changes: [FileChange], in target: ReviewContext) async -> [String] {
+        let failures = await tracker.restore(changes, stageID: target.stageID, root: target.root)
+        if target == context { await refresh() }
+        return failures
+    }
+
+    func unrestorablePaths(_ changes: [FileChange], in target: ReviewContext) async -> [String] {
+        await tracker.unrestorablePaths(changes, stageID: target.stageID, root: target.root)
+    }
+
+    func pruneSnapshots(keeping stageIDs: [String] = [], root: URL? = nil, olderThan: Date? = nil) async throws {
+        try await tracker.pruneSnapshots(keeping: stageIDs, root: root, olderThan: olderThan)
+        await refresh()
+    }
+
+    func snapshotStorageSize() async -> Int64 { await tracker.snapshotStorageSize() }
+
     // MARK: - Mở file đang chọn
 
     public func revealSelected() {

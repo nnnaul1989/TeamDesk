@@ -22,6 +22,19 @@ public struct PromptRenderer: Sendable {
             .filter { seen.insert($0).inserted }
     }
 
+    /// Các chặng có biến kết quả trong prompt nhưng hiện chưa có câu trả lời.
+    public static func missingResponses(in template: String, stages: [HandoffStage]) -> [HandoffStage] {
+        var seen = Set<String>()
+        return template.matches(of: variable)
+            .filter { $0.2 == nil }
+            .compactMap { match -> HandoffStage? in
+                let id = String(match.1)
+                guard seen.insert(id).inserted,
+                      let source = stages.first(where: { $0.id == id }), source.response.isEmpty else { return nil }
+                return source
+            }
+    }
+
     public func render(_ stage: HandoffStage, in state: WorkflowState) -> String {
         stage.promptTemplate.replacing(Self.variable) { match in
             guard let source = state.stages.first(where: { $0.id == match.1 }) else { return String(match.0) }

@@ -24,6 +24,19 @@ struct StageDetailView: View {
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
 
+            if let pending = model.pendingPermission, tab != .handoff || pending.stageID != model.activeStage.id {
+                HStack {
+                    Label("\(pending.agentName) đang chờ bạn cho phép", systemImage: "hand.raised.fill")
+                    Spacer()
+                    Button("Xem") {
+                        model.select(pending.stageID)
+                        tab = .handoff
+                    }
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             switch tab {
             case .handoff: HandoffView(model: model, changeCount: changeCount) { tab = .changes }
             case .changes: ChangesView(model: model)

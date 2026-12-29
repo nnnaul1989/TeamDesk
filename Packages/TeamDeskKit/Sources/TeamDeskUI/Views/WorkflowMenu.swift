@@ -8,6 +8,8 @@ struct WorkflowMenu: View {
     @State private var naming = false
     @State private var applying: WorkflowTemplate?
     @State private var deleting: WorkflowTemplate?
+    @State private var confirmingSnapshotCleanup = false
+    @State private var snapshotBytes: Int64 = 0
 
     private var templates: [WorkflowTemplate] { model.templates.templates }
 
@@ -29,11 +31,22 @@ struct WorkflowMenu: View {
                 }
             }
             .disabled(templates.isEmpty)
+            Divider()
+            Button("Dọn bộ nhớ snapshot…") {
+                Task { snapshotBytes = await model.review.snapshotStorageSize(); confirmingSnapshotCleanup = true }
+            }
+            .disabled(model.activeRun != nil)
         }
         .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help("Sửa luồng và quản lý mẫu")
         .sheet(isPresented: $editing) { WorkflowEditorView(model: model) }
         .sheet(isPresented: $naming) { SaveTemplateView(model: model) }
+        .confirmationDialog("Dọn bộ nhớ snapshot?", isPresented: $confirmingSnapshotCleanup) {
+            Button("Dọn snapshot", role: .destructive) { Task { await model.pruneAllSnapshots() } }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Sẽ xóa toàn bộ snapshot và giải phóng khoảng \(ByteCountFormatter.string(fromByteCount: snapshotBytes, countStyle: .file)). Danh sách file thay đổi hiện tại sẽ không còn.")
+        }
         .confirmationDialog("Bắt đầu lại với mẫu “\(applying?.name ?? "")”?", isPresented: isPresent($applying), presenting: applying) { template in
             Button("Dùng mẫu", role: .destructive) { model.start(from: template) }
         } message: { _ in
@@ -44,10 +57,6 @@ struct WorkflowMenu: View {
         } message: { _ in
             Text("Không hoàn tác được. Luồng đang dùng không bị ảnh hưởng.")
         }
-    }
-
-    private func isPresent(_ item: Binding<WorkflowTemplate?>) -> Binding<Bool> {
-        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
 }
 
