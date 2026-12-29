@@ -1,0 +1,76 @@
+import Foundation
+
+// Các interface mà phần còn lại của app gọi vào. Đổi thư viện hay cách làm bên dưới
+// thì viết implementation mới trong TeamDeskPlatform và đổi một dòng trong TeamDeskApp.swift.
+
+@MainActor
+public protocol WorkflowStoring {
+    /// `nil` khi chưa từng lưu. Ném lỗi khi dữ liệu có nhưng không đọc được.
+    func load() throws -> WorkflowState?
+    func save(_ state: WorkflowState) throws
+}
+
+@MainActor
+public protocol TemplateStoring {
+    /// Ném lỗi khi dữ liệu có nhưng không đọc được.
+    func loadTemplates() throws -> [WorkflowTemplate]
+    func saveTemplates(_ templates: [WorkflowTemplate]) throws
+}
+
+@MainActor
+public protocol AgentLaunching {
+    func launch(_ agent: Agent) async throws
+}
+
+@MainActor
+public protocol ClipboardWriting {
+    func copy(_ text: String)
+}
+
+@MainActor
+public protocol FileOpening {
+    func openFolder(_ url: URL)
+    func revealInFinder(_ url: URL)
+    /// Mở để đọc/sửa, không bao giờ chạy file.
+    func openInEditor(_ url: URL) async throws
+}
+
+public struct ReceivedResult: Equatable, Sendable {
+    public let text: String
+    public let modified: Date
+
+    public init(text: String, modified: Date) {
+        self.text = text
+        self.modified = modified
+    }
+}
+
+/// Nhận câu trả lời mà agent để lại, xem `ResultFile`.
+public protocol ResultReceiving: Sendable {
+    /// `nil` khi chưa có kết quả hoàn chỉnh nào mới hơn `date`.
+    func result(stageID: String, root: URL, after date: Date) async -> ReceivedResult?
+}
+
+public enum AgentAccess: Sendable {
+    case readOnly, editFiles
+}
+
+/// Chạy agent không cần mở app của nó. Hủy `Task` thì agent phải dừng.
+public protocol AgentRunning: Sendable {
+    func supports(_ agent: Agent) -> Bool
+    /// `onEvent` được gọi lần lượt trong lúc chạy, từ luồng bất kỳ. Trả về câu trả lời cuối cùng.
+    func run(
+        _ agent: Agent, prompt: String, in root: URL, access: AgentAccess,
+        onEvent: @escaping @Sendable (AgentEvent) -> Void
+    ) async throws -> String
+}
+
+/// Biết file nào đã đổi kể từ khi một chặng được giao.
+public protocol ChangeTracking: Sendable {
+    /// Ghi lại hiện trạng thư mục, thay mốc cũ của chặng nếu có.
+    func captureBaseline(stageID: String, root: URL) async throws
+    func hasBaseline(stageID: String, root: URL) async -> Bool
+    /// `nil` khi chặng chưa có mốc cho thư mục này.
+    func changes(stageID: String, root: URL) async throws -> ChangeSet?
+    func diff(for change: FileChange, stageID: String, root: URL) async throws -> FileDiff
+}

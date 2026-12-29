@@ -1,0 +1,140 @@
+import Foundation
+
+public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
+    public let id: String
+    public var title: String
+    public var detail: String
+    public var agentID: String
+    /// Có thể chứa `{{id}}` và `{{id.agent}}`; xem `PromptRenderer`.
+    public var promptTemplate: String
+    /// Cho agent sửa file khi chạy từ Team Desk. Trống nghĩa là chỉ đọc.
+    private var allowsEditing: Bool?
+    public private(set) var progress: Progress
+
+    /// Phần sinh ra khi chạy luồng, tách khỏi nội dung mà người dùng soạn.
+    /// Các trường thêm sau bản 1.1 đều tùy chọn để đọc được dữ liệu cũ.
+    public struct Progress: Equatable, Sendable {
+        public internal(set) var response = ""
+        public internal(set) var isDone = false
+        /// `true` khi câu trả lời được nhận tự động và chưa ai sửa tay.
+        var isResponseAutomatic = false
+        /// Kết quả mới về nhưng khung đang có chữ người dùng nhập.
+        public internal(set) var pendingResponse: String?
+        /// Đang chờ file kết quả ghi sau thời điểm này.
+        public internal(set) var awaitingFileSince: Date?
+    }
+
+    public init(
+        id: String, title: String, detail: String, agentID: String,
+        promptTemplate: String, response: String = "", isDone: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.agentID = agentID
+        self.promptTemplate = promptTemplate
+        progress = Progress(response: response, isDone: isDone)
+    }
+
+    public var canEditFiles: Bool {
+        get { allowsEditing ?? false }
+        set { allowsEditing = newValue }
+    }
+
+    public var response: String { progress.response }
+    public var isDone: Bool {
+        get { progress.isDone }
+        set { progress.isDone = newValue }
+    }
+
+    // MARK: - Câu trả lời
+
+    /// Người dùng gõ hoặc dán.
+    public mutating func enterResponse(_ text: String) {
+        guard text != progress.response else { return }
+        progress.response = text
+        progress.isResponseAutomatic = false
+    }
+
+    /// Kết quả tự về. Không ghi đè chữ người dùng đã nhập mà để chờ họ quyết định.
+    public mutating func receiveResponse(_ text: String) {
+        if progress.response.isEmpty || progress.isResponseAutomatic {
+            progress.response = text
+            progress.isResponseAutomatic = true
+            progress.pendingResponse = nil
+        } else if text != progress.response {
+            progress.pendingResponse = text
+        }
+    }
+
+    public mutating func resolvePendingResponse(accept: Bool) {
+        if accept, let text = progress.pendingResponse {
+            progress.response = text
+            progress.isResponseAutomatic = true
+        }
+        progress.pendingResponse = nil
+    }
+
+    /// Chặng đã xong và có câu trả lời thì không nhận thêm, vì chặng sau có thể đã dùng câu trả lời đó.
+    public var isAwaitingFile: Bool {
+        progress.awaitingFileSince != nil && (!isDone || response.isEmpty)
+    }
+
+    public mutating func awaitFile(since date: Date?) {
+        progress.awaitingFileSince = date
+    }
+
+    // MARK: - Tiến độ
+
+    /// Cùng nội dung nhưng chưa có kết quả.
+    var blank: HandoffStage {
+        var copy = self
+        copy.progress = Progress()
+        return copy
+    }
+
+    func withProgress(of other: HandoffStage) -> HandoffStage {
+        var copy = self
+        copy.progress = other.progress
+        return copy
+    }
+}
+
+extension HandoffStage {
+    private enum CodingKeys: String, CodingKey {
+        case id, title, detail, agentID, promptTemplate, allowsEditing
+        case response, isDone, isResponseAutomatic, pendingResponse, awaitingFileSince
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        detail = try values.decode(String.self, forKey: .detail)
+        agentID = try values.decode(String.self, forKey: .agentID)
+        promptTemplate = try values.decode(String.self, forKey: .promptTemplate)
+        allowsEditing = try values.decodeIfPresent(Bool.self, forKey: .allowsEditing)
+        progress = Progress(
+            response: try values.decode(String.self, forKey: .response),
+            isDone: try values.decode(Bool.self, forKey: .isDone),
+            isResponseAutomatic: try values.decodeIfPresent(Bool.self, forKey: .isResponseAutomatic) ?? false,
+            pendingResponse: try values.decodeIfPresent(String.self, forKey: .pendingResponse),
+            awaitingFileSince: try values.decodeIfPresent(Date.self, forKey: .awaitingFileSince)
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(title, forKey: .title)
+        try values.encode(detail, forKey: .detail)
+        try values.encode(agentID, forKey: .agentID)
+        try values.encode(promptTemplate, forKey: .promptTemplate)
+        try values.encodeIfPresent(allowsEditing, forKey: .allowsEditing)
+        try values.encode(progress.response, forKey: .response)
+        try values.encode(progress.isDone, forKey: .isDone)
+        try values.encode(progress.isResponseAutomatic, forKey: .isResponseAutomatic)
+        try values.encodeIfPresent(progress.pendingResponse, forKey: .pendingResponse)
+        try values.encodeIfPresent(progress.awaitingFileSince, forKey: .awaitingFileSince)
+    }
+}

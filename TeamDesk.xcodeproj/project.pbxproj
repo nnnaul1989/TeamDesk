@@ -1,0 +1,29 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 60;
+	objects = {
+		A20000000000000000000010 /* TeamDeskPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000020 /* TeamDeskPlatform */; };
+		A20000000000000000000011 /* TeamDeskUI in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000021 /* TeamDeskUI */; };
+		A10000000000000000000001 /* TeamDeskApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* TeamDeskApp.swift */; };
+		A10000000000000000000002 /* TeamDeskApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/TeamDeskApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000003 /* TeamDesk.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Team Desk.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000004 = {isa = PBXGroup; children = (A10000000000000000000002 /* TeamDeskApp.swift */, A10000000000000000000005 /* Products */, ); sourceTree = "<group>"; };
+		A10000000000000000000005 /* Products */ = {isa = PBXGroup; children = (A10000000000000000000003 /* TeamDesk.app */, ); name = Products; sourceTree = "<group>"; };
+		A10000000000000000000006 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* TeamDeskApp.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000007 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A20000000000000000000010, A20000000000000000000011, ); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000008 /* TeamDesk */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000009; buildPhases = (A10000000000000000000006 /* Sources */, A10000000000000000000007 /* Frameworks */, ); buildRules = (); dependencies = (); packageProductDependencies = (A20000000000000000000020, A20000000000000000000021, ); name = TeamDesk; productName = TeamDesk; productReference = A10000000000000000000003 /* TeamDesk.app */; productType = "com.apple.product-type.application"; };
+		A10000000000000000000009 = {isa = XCConfigurationList; buildConfigurations = (A1000000000000000000000A /* Debug */, A1000000000000000000000B /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A1000000000000000000000A /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; CODE_SIGNING_ALLOWED = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Team Desk"; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; MACOSX_DEPLOYMENT_TARGET = 14.0; PRODUCT_BUNDLE_IDENTIFIER = local.teamdesk.workflow; PRODUCT_NAME = "Team Desk"; EXECUTABLE_NAME = TeamDesk; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 6.0; ALWAYS_SEARCH_USER_PATHS = NO; MARKETING_VERSION = 1.1; CURRENT_PROJECT_VERSION = 2; }; name = Debug; };
+		A1000000000000000000000B /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; CODE_SIGNING_ALLOWED = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Team Desk"; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity"; MACOSX_DEPLOYMENT_TARGET = 14.0; PRODUCT_BUNDLE_IDENTIFIER = local.teamdesk.workflow; PRODUCT_NAME = "Team Desk"; EXECUTABLE_NAME = TeamDesk; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 6.0; ALWAYS_SEARCH_USER_PATHS = NO; MARKETING_VERSION = 1.1; CURRENT_PROJECT_VERSION = 2; }; name = Release; };
+		A1000000000000000000000C = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2650;}; buildConfigurationList = A1000000000000000000000D; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = A10000000000000000000004; productRefGroup = A10000000000000000000005 /* Products */; projectDirPath = ""; projectRoot = ""; packageReferences = (A20000000000000000000001, ); targets = (A10000000000000000000008 /* TeamDesk */, ); };
+		A1000000000000000000000D = {isa = XCConfigurationList; buildConfigurations = (A1000000000000000000000E /* Debug */, A1000000000000000000000F /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A1000000000000000000000E /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx; }; name = Debug; };
+		A1000000000000000000000F /* Release */ = {isa = XCBuildConfiguration; buildSettings = {MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = macosx; }; name = Release; };
+		A20000000000000000000001 = {isa = XCLocalSwiftPackageReference; relativePath = Packages/TeamDeskKit; };
+		A20000000000000000000020 /* TeamDeskPlatform */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000001; productName = TeamDeskPlatform; };
+		A20000000000000000000021 /* TeamDeskUI */ = {isa = XCSwiftPackageProductDependency; package = A20000000000000000000001; productName = TeamDeskUI; };
+	};
+	rootObject = A1000000000000000000000C;
+}
