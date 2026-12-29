@@ -140,6 +140,28 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         copy.progress = other.progress
         return copy
     }
+
+    // MARK: - Dùng chung giữa các máy
+
+    /// Bỏ những gì chỉ có nghĩa trên máy này, xem `SharedWorkflow`.
+    var sharedCopy: HandoffStage {
+        var copy = self
+        // Quyền sửa file do người dùng máy nào thì máy đó tự bật; file dùng chung không được cấp thay.
+        copy.allowsEditing = nil
+        copy.progress.awaitingFileSince = nil
+        copy.progress.pendingResponse = nil
+        return copy
+    }
+
+    /// Bản từ máy khác, giữ lại phần riêng của máy này.
+    func keepingLocalFields(of local: HandoffStage) -> HandoffStage {
+        var copy = self
+        copy.allowsEditing = local.allowsEditing
+        copy.progress.awaitingFileSince = local.progress.awaitingFileSince
+        // Kết quả đang chờ duyệt không còn ý nghĩa nếu bên kia đã có đúng câu trả lời đó.
+        copy.progress.pendingResponse = local.progress.pendingResponse == response ? nil : local.progress.pendingResponse
+        return copy
+    }
 }
 
 extension HandoffStage {

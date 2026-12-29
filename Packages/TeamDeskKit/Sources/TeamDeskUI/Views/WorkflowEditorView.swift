@@ -89,7 +89,7 @@ struct WorkflowEditorView: View {
             if !draft.unknownVariables.isEmpty {
                 Label("Không có chặng nào khớp \(draft.unknownVariables.joined(separator: ", ")). Phần này sẽ giữ nguyên trong prompt.",
                       systemImage: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(Theme.warning)
             }
         }
         .padding(20)
@@ -98,7 +98,7 @@ struct WorkflowEditorView: View {
 
     private var footer: some View {
         HStack {
-            if let problem = draft.problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            if let problem = draft.problem { Text(problem).font(.caption).foregroundStyle(Theme.error) }
             Spacer()
             Button("Hủy", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
             Button("Lưu") {

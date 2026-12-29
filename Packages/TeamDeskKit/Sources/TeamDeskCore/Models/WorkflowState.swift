@@ -14,14 +14,20 @@ public struct WorkflowState: Equatable, Sendable {
     public var projectPath: String?
     /// Đổi mỗi lần bắt đầu lại từ mẫu. `nil` với dữ liệu lưu trước khi có mẫu.
     public private(set) var runID: String?
+    /// Dùng chung luồng với máy khác qua thư mục dự án. `nil` là không dùng chung.
+    public var sharing: SharingState?
 
-    public init(stages: [HandoffStage], activeStageID: String? = nil, projectPath: String? = nil, runID: String? = nil) throws {
+    public init(
+        stages: [HandoffStage], activeStageID: String? = nil, projectPath: String? = nil,
+        runID: String? = nil, sharing: SharingState? = nil
+    ) throws {
         guard let first = stages.first else { throw ValidationError.noStages }
         guard Set(stages.map(\.id)).count == stages.count else { throw ValidationError.duplicateStageIDs }
         self.stages = stages
         self.activeStageID = stages.first { $0.id == activeStageID }?.id ?? first.id
         self.projectPath = projectPath
         self.runID = runID
+        self.sharing = sharing
     }
 
     public var activeStage: HandoffStage { stages.first { $0.id == activeStageID } ?? stages[0] }
@@ -43,12 +49,25 @@ public struct WorkflowState: Equatable, Sendable {
         let stages = stages.map { edited in
             self.stages.first { $0.id == edited.id }.map(edited.withProgress) ?? edited
         }
-        self = try WorkflowState(stages: stages, activeStageID: activeStageID, projectPath: projectPath, runID: runID)
+        self = try WorkflowState(stages: stages, activeStageID: activeStageID, projectPath: projectPath, runID: runID, sharing: sharing)
     }
 
     /// Bắt đầu lại từ mẫu, giữ thư mục dự án.
     public mutating func start(from template: WorkflowTemplate) throws {
-        self = try WorkflowState(stages: template.stages.map(\.blank), projectPath: projectPath, runID: UUID().uuidString)
+        self = try WorkflowState(stages: template.stages.map(\.blank), projectPath: projectPath, runID: UUID().uuidString, sharing: sharing)
+    }
+
+    /// Phần gửi sang máy khác.
+    public var shared: SharedWorkflow { SharedWorkflow(runID: runID, stages: stages) }
+
+    /// Nhận luồng đã gộp với máy khác, giữ chặng đang chọn nếu còn và phần riêng của máy này.
+    /// Khác lượt chạy thì không giữ gì của chặng cũ.
+    public mutating func adopt(_ workflow: SharedWorkflow) throws {
+        let sameRun = workflow.runID == runID
+        let stages = workflow.stages.map { incoming in
+            sameRun ? self.stages.first { $0.id == incoming.id }.map(incoming.keepingLocalFields) ?? incoming : incoming
+        }
+        self = try WorkflowState(stages: stages, activeStageID: activeStageID, projectPath: projectPath, runID: workflow.runID, sharing: sharing)
     }
 
     /// Khóa của mốc theo dõi file, riêng cho từng lượt chạy để lượt mới không dùng nhầm mốc cũ.
@@ -83,7 +102,7 @@ public struct WorkflowState: Equatable, Sendable {
 
 extension WorkflowState: Codable {
     private enum CodingKeys: String, CodingKey {
-        case stages, activeStageID, projectPath, runID
+        case stages, activeStageID, projectPath, runID, sharing
     }
 
     public init(from decoder: any Decoder) throws {
@@ -92,7 +111,8 @@ extension WorkflowState: Codable {
             stages: values.decode([HandoffStage].self, forKey: .stages),
             activeStageID: values.decodeIfPresent(String.self, forKey: .activeStageID),
             projectPath: values.decodeIfPresent(String.self, forKey: .projectPath),
-            runID: values.decodeIfPresent(String.self, forKey: .runID)
+            runID: values.decodeIfPresent(String.self, forKey: .runID),
+            sharing: values.decodeIfPresent(SharingState.self, forKey: .sharing)
         )
     }
 }

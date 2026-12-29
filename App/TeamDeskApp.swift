@@ -27,7 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         files: MacFileOpener(),
         tracker: SnapshotChangeTracker(),
         inbox: FileResultInbox(),
-        runner: CommandLineAgentRunner()
+        runner: CommandLineAgentRunner(),
+        sync: FileSharedWorkflow()
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {

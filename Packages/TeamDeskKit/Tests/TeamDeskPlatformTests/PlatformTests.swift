@@ -268,3 +268,28 @@ import Testing
         #expect(await tracker.hasBaseline(stageID: "cũ/build", root: root) == false)
     }
 }
+
+@Suite final class FileSharedWorkflowTests {
+    let root = FileManager.default.temporaryDirectory.appending(path: "teamdesk-shared-\(UUID().uuidString)")
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private var url: URL { root.appending(path: SharedWorkflow.relativePath) }
+
+    @Test func roundTripsWithStableFormatting() async throws {
+        let store = FileSharedWorkflow()
+        #expect(try await store.read(root: root) == nil)
+        let workflow = SharedWorkflow(runID: "r1", stages: WorkflowState.standard.stages)
+        try await store.write(workflow, root: root)
+        #expect(try await store.read(root: root) == workflow)
+        let first = try Data(contentsOf: url)
+        try await store.write(workflow, root: root)
+        #expect(try Data(contentsOf: url) == first)
+        #expect(String(decoding: first, as: UTF8.self).hasSuffix("}\n"))
+    }
+
+    @Test func gitConflictMarkersAreAnErrorNotEmpty() async throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> main\n".utf8).write(to: url)
+        await #expect(throws: FileSharedWorkflow.FileError.self) { try await FileSharedWorkflow().read(root: self.root) }
+    }
+}

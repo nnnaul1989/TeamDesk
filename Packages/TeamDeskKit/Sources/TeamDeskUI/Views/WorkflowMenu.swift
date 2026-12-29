@@ -32,6 +32,12 @@ struct WorkflowMenu: View {
             }
             .disabled(templates.isEmpty)
             Divider()
+            Toggle("Dùng chung với máy khác qua thư mục dự án", isOn: Binding(
+                get: { model.isSharing },
+                set: { model.setSharing($0) }
+            ))
+            .disabled(model.projectFolder == nil)
+            Divider()
             Button("Dọn bộ nhớ snapshot…") {
                 Task { snapshotBytes = await model.review.snapshotStorageSize(); confirmingSnapshotCleanup = true }
             }
@@ -73,7 +79,7 @@ private struct SaveTemplateView: View {
             TextField("Tên mẫu", text: $name)
             Text(existing.map { "Đã có mẫu “\($0.name)”. Lưu sẽ ghi đè mẫu này." }
                 ?? "Mẫu gồm các chặng, agent và prompt; không gồm câu trả lời.")
-                .font(.caption).foregroundStyle(existing == nil ? Color.secondary : Color.orange)
+                .font(.caption).foregroundStyle(existing == nil ? Color.secondary : Theme.warning)
             HStack {
                 Spacer()
                 Button("Hủy", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

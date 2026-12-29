@@ -87,3 +87,11 @@ public protocol ChangeTracking: Sendable {
     func pruneSnapshots(keeping stageIDs: [String], root: URL?, olderThan: Date?) async throws
     func snapshotStorageSize() async -> Int64
 }
+
+/// Đọc và ghi luồng dùng chung trong thư mục dự án, xem `SharedWorkflow`.
+public protocol SharedWorkflowSyncing: Sendable {
+    /// `nil` khi thư mục chưa có file. Ném lỗi khi file có nhưng không đọc được
+    /// (ví dụ còn dấu xung đột của Git); khi đó không được ghi đè.
+    func read(root: URL) async throws -> SharedWorkflow?
+    func write(_ workflow: SharedWorkflow, root: URL) async throws
+}

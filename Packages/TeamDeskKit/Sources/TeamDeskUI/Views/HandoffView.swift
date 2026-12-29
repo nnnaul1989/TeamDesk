@@ -4,16 +4,16 @@ import TeamDeskCore
 struct HandoffView: View {
     let model: WorkflowModel
     let changeCount: Int
+    let runRequested: () -> Void
     let showChanges: () -> Void
     /// Chặng vừa copy; đổi `copyCount` sẽ khởi động lại đồng hồ 2 giây.
     @State private var copiedStageID: String?
     @State private var copyCount = 0
     @State private var editing = false
     @State private var showsLog = false
-    @State private var confirmMissing = false
     @State private var pendingAction: PendingPromptAction?
 
-    private enum PendingPromptAction { case copy, run }
+    private enum PendingPromptAction { case copy }
 
     private var stage: HandoffStage { model.activeStage }
     private var questions: [DecisionQuestion] { stage.questions }
@@ -28,7 +28,7 @@ struct HandoffView: View {
             } else {
                 promptSection
             }
-            AutomationBar(model: model, runRequested: { request(.run) }).padding(.top, 10)
+            AutomationBar(model: model, runRequested: runRequested).padding(.top, 10)
 
             HStack {
                 if log == nil {
@@ -63,12 +63,6 @@ struct HandoffView: View {
         .onChange(of: isRunning, initial: true) { showsLog = isRunning }
         .onChange(of: stage.id) { showsLog = isRunning }
         .sheet(isPresented: $editing) { WorkflowEditorView(model: model) }
-        .confirmationDialog("Prompt còn thiếu kết quả", isPresented: $confirmMissing, titleVisibility: .visible) {
-            Button("Vẫn gửi") { performPendingAction() }
-            Button("Hủy", role: .cancel) { pendingAction = nil }
-        } message: {
-            Text("Các chặng chưa có kết quả: \(model.missingPromptStages.map(\.title).joined(separator: ", ")).")
-        }
         .task(id: copyCount) {
             guard copyCount > 0 else { return }
             try? await Task.sleep(for: .seconds(2))
@@ -103,7 +97,7 @@ struct HandoffView: View {
             }
             .font(.callout).controlSize(.small)
             .padding(8)
-            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             .padding(.bottom, 8)
         }
         if !model.missingPromptStages.isEmpty {
@@ -114,7 +108,7 @@ struct HandoffView: View {
                     Button(missing.title) { model.select(missing.id) }.buttonStyle(.link).font(.caption)
                 }
             }
-            .font(.caption).foregroundStyle(.orange).padding(.bottom, 7)
+            .font(.caption).foregroundStyle(Theme.warning).padding(.bottom, 7)
         }
         ScrollView {
             Text(model.activePrompt)
@@ -130,8 +124,7 @@ struct HandoffView: View {
 
     private func request(_ action: PendingPromptAction) {
         pendingAction = action
-        if model.missingPromptStages.isEmpty { performPendingAction() }
-        else { confirmMissing = true }
+        performPendingAction()
     }
 
     private func performPendingAction() {
@@ -139,7 +132,6 @@ struct HandoffView: View {
         pendingAction = nil
         switch action {
         case .copy: copiedStageID = stage.id; copyCount += 1; Task { await model.handOffActiveStage() }
-        case .run: model.runActiveStage()
         case nil: break
         }
     }

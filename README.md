@@ -23,6 +23,7 @@ Packages/TeamDeskKit/
 | Sửa mẫu có sẵn | `DefaultWorkflow.swift` (chỉ áp dụng khi chưa có dữ liệu đã lưu hoặc khi dùng lại mẫu này) |
 | Lưu bằng file/SQLite thay UserDefaults | Viết `WorkflowStoring` mới, đổi một dòng trong `TeamDeskApp.swift` |
 | Dùng git thay cho snapshot | Viết `ChangeTracking` mới, đổi một dòng trong `TeamDeskApp.swift` |
+| Đổi cách dùng chung giữa các máy | Viết `SharedWorkflowSyncing` mới, đổi một dòng trong `TeamDeskApp.swift` |
 
 Chặng, prompt và mẫu riêng sửa ngay trong app: menu **…** cạnh "Luồng công việc", hoặc nút **Sửa prompt**.
 
@@ -54,6 +55,19 @@ Khi được hỏi, bạn chọn **Từ chối**, **Cho phép**, hoặc cho phé
 Trong lúc chạy, mục **Tiến trình** hiện từng bước (đọc, tìm, sửa file, chạy lệnh, lời nhắn). Tiến trình không được lưu khi thoát app. Codex chạy bằng phiên tạm nên lượt chạy không hiện trong app Codex.
 
 Hướng dẫn chung cho agent nằm ở `AGENTS.md`; `CLAUDE.md` chỉ trỏ tới file đó.
+
+## Dùng chung với máy khác
+
+Bật trong menu **…** → **Dùng chung với máy khác qua thư mục dự án** (cần chọn thư mục trước). App ghi chặng, prompt, câu trả lời, trạng thái xong và lựa chọn vào `handoff/teamdesk/workflow.json`, rồi 2 giây một lần đọc lại file đó. Các máy trao đổi file này bằng Git (tự commit, push, pull) hoặc thư mục đồng bộ. Mỗi máy tự chạy agent của mình; không máy nào gọi agent trên máy khác.
+
+- Không dùng chung: ô **Tự cho phép sửa file** (mỗi máy tự bật; nhận lượt mới từ máy khác thì ô này tắt), chặng đang chọn, đường dẫn dự án, việc đang chờ file kết quả, kết quả đang chờ duyệt, tiến trình chạy.
+- Gộp ba chiều theo từng chặng, so với lần đồng bộ gần nhất (`SharedMerge`). Hai máy sửa hai chặng khác nhau thì tự gộp. File không có thời điểm hay tên máy, nên Git cũng thường tự gộp được.
+- Cùng sửa một chặng, một bên xóa chặng bên kia đã sửa, hoặc lần đầu bật mà thư mục đã có luồng khác: app hỏi dùng bản trong thư mục, giữ bản của máy này, hay tắt dùng chung. Trong lúc chờ thì không ghi file.
+- Máy khác bắt đầu lượt mới mà máy này chưa sửa gì thì nhận lượt mới và dừng agent đang chạy ở máy này.
+- File không đọc được (ví dụ còn dấu xung đột Git): app báo một lần, tạm ngừng và không ghi đè.
+- Đổi thư mục dự án thì tắt dùng chung.
+
+Chưa xử lý: hai máy ghi gần như cùng lúc qua thư mục đồng bộ thì bản ghi sau có thể làm mất thay đổi của bản trước. Không có khóa để báo một chặng đang chạy ở máy khác.
 
 ## Giải thích thay đổi
 

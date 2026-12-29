@@ -8,6 +8,7 @@ struct StageDetailView: View {
     let model: WorkflowModel
     @State private var tab: Tab
     @State private var confirmingUnanswered = false
+    @State private var confirmingMissing = false
 
     init(model: WorkflowModel, tab: Tab = .handoff) {
         self.model = model
@@ -35,11 +36,11 @@ struct StageDetailView: View {
                     }
                 }
                 .padding(10)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             }
 
             switch tab {
-            case .handoff: HandoffView(model: model, changeCount: changeCount) { tab = .changes }
+            case .handoff: HandoffView(model: model, changeCount: changeCount, runRequested: requestRun) { tab = .changes }
             case .changes: ChangesView(model: model)
             }
 
@@ -55,6 +56,13 @@ struct StageDetailView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.brandFill)
             }
+            // Nút ẩn chỉ để nhận Cmd+Return; đặt ở nền để không chiếm chỗ trong hàng nút.
+            .background {
+                Button("Chạy agent", systemImage: "play.fill", action: requestRun)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canRun)
+                    .hidden()
+            }
         }
         .padding(28)
         .confirmationDialog("Còn \(model.activeStage.unansweredQuestions.count) câu chưa chọn", isPresented: $confirmingUnanswered) {
@@ -62,6 +70,12 @@ struct StageDetailView: View {
             Button("Để mình chọn", role: .cancel) { tab = .handoff }
         } message: {
             Text("Chặng sau sẽ được báo là bạn chưa quyết định các câu này.")
+        }
+        .confirmationDialog("Prompt còn thiếu kết quả", isPresented: $confirmingMissing, titleVisibility: .visible) {
+            Button("Vẫn chạy") { model.runActiveStage() }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Các chặng chưa có kết quả: \(model.missingPromptStages.map(\.title).joined(separator: ", ")).")
         }
         .task(id: model.activeReviewContext) { await model.review.load(model.activeReviewContext) }
         // Quay lại từ app của agent thì cập nhật ngay.
@@ -93,6 +107,16 @@ struct StageDetailView: View {
         tab = .handoff
     }
 
+    private var canRun: Bool {
+        model.canRunActiveAgent && model.projectFolder != nil && model.activeRun == nil && model.pendingPermission == nil
+    }
+
+    private func requestRun() {
+        guard canRun else { return }
+        if model.missingPromptStages.isEmpty { model.runActiveStage() }
+        else { confirmingMissing = true }
+    }
+
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 7) {
@@ -107,7 +131,7 @@ struct StageDetailView: View {
                 Text(model.activeAgentName).font(.subheadline.weight(.semibold))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color.green.opacity(0.08), in: Capsule())
+            .background(Theme.brand.opacity(0.10), in: Capsule())
         }
     }
 }

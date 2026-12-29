@@ -245,3 +245,128 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
         #expect(notes.note(for: paths[4], among: paths) == nil)
     }
 }
+
+@Suite struct SharedWorkflowTests {
+    private func shared(_ stages: HandoffStage..., run: String? = "r1") -> SharedWorkflow {
+        SharedWorkflow(runID: run, stages: stages)
+    }
+
+    @Test func readsStateSavedBeforeSharing() throws {
+        let old = #"{"stages":[{"id":"a","title":"a","detail":"","agentID":"claude","promptTemplate":"","response":"x","isDone":false}],"runID":"r1"}"#
+        let state = try JSONDecoder().decode(WorkflowState.self, from: Data(old.utf8))
+        #expect(state.sharing == nil)
+        var sharing = state
+        sharing.sharing = SharingState(base: state.shared)
+        #expect(try JSONDecoder().decode(WorkflowState.self, from: JSONEncoder().encode(sharing)) == sharing)
+    }
+
+    @Test func sharedCopyDropsMachineOnlyFields() throws {
+        var a = stage("a", response: "cũ")
+        a.enterResponse("gõ tay")
+        a.receiveResponse("tự về")
+        a.awaitFile(since: .now)
+        let copy = try #require(shared(a).stages.first)
+        #expect(copy.progress.pendingResponse == nil)
+        #expect(copy.progress.awaitingFileSince == nil)
+        #expect(copy.response == "gõ tay")
+        // Đọc lại từ JSON vẫn bằng nhau, nếu không mỗi lần kiểm tra sẽ tưởng có thay đổi.
+        #expect(try JSONDecoder().decode(SharedWorkflow.self, from: JSONEncoder().encode(shared(a))) == shared(a))
+    }
+
+    @Test func editPermissionIsNeverShared() throws {
+        var a = stage("a")
+        a.allowsEditsWithoutAsking = true
+        #expect(shared(a) == shared(stage("a")))
+        // File do bản cũ hoặc người khác ghi có bật sẵn quyền thì cũng bị bỏ.
+        let file = #"{"version":1,"runID":"r1","stages":[{"id":"a","title":"a","detail":"","agentID":"claude","promptTemplate":"","response":"","isDone":false,"allowsEditing":true}]}"#
+        let decoded = try JSONDecoder().decode(SharedWorkflow.self, from: Data(file.utf8))
+        #expect(decoded.stages.map(\.allowsEditsWithoutAsking) == [false])
+    }
+
+    @Test func adoptingKeepsLocalEditPermissionOnlyWithinTheSameRun() throws {
+        var a = stage("a")
+        a.allowsEditsWithoutAsking = true
+        var remoteB = stage("b", response: "máy kia")
+        remoteB.allowsEditsWithoutAsking = true
+        var state = try WorkflowState(stages: [a, stage("b")], runID: "r1")
+        try state.adopt(shared(stage("a", response: "máy kia"), remoteB))
+        #expect(state.stages.map(\.allowsEditsWithoutAsking) == [true, false])
+        try state.adopt(shared(stage("a"), run: "r2"))
+        #expect(state.stages.map(\.allowsEditsWithoutAsking) == [false])
+    }
+
+    @Test func rejectsNewerFormat() {
+        let newer = #"{"version":99,"stages":[]}"#
+        #expect(throws: SharedWorkflow.FormatError.self) { try JSONDecoder().decode(SharedWorkflow.self, from: Data(newer.utf8)) }
+    }
+
+    @Test func mergesChangesToDifferentStages() {
+        let base = shared(stage("a"), stage("b"))
+        let merge = SharedMerge(
+            local: shared(stage("a", response: "máy này"), stage("b")),
+            base: base,
+            remote: shared(stage("a"), stage("b", response: "máy kia"))
+        )
+        #expect(!merge.hasConflicts)
+        #expect(merge.takingRemote == shared(stage("a", response: "máy này"), stage("b", response: "máy kia")))
+        #expect(merge.keepingLocal == merge.takingRemote)
+    }
+
+    @Test func sameStageChangedOnBothSidesIsAConflict() {
+        let merge = SharedMerge(
+            local: shared(stage("a", response: "máy này"), stage("b")),
+            base: shared(stage("a"), stage("b")),
+            remote: shared(stage("a", response: "máy kia"), stage("b", done: true))
+        )
+        #expect(merge.conflicts == ["Chặng “a”"])
+        #expect(merge.keepingLocal == shared(stage("a", response: "máy này"), stage("b", done: true)))
+        #expect(merge.takingRemote == shared(stage("a", response: "máy kia"), stage("b", done: true)))
+    }
+
+    @Test func addsAndRemovesStagesFromEitherSide() {
+        let merge = SharedMerge(
+            local: shared(stage("a"), stage("b"), stage("mới")),
+            base: shared(stage("a"), stage("b"), stage("c")),
+            remote: shared(stage("a"), stage("c"))
+        )
+        #expect(!merge.hasConflicts)
+        #expect(merge.takingRemote.stages.map(\.id) == ["a", "mới"])
+    }
+
+    @Test func removingAStageTheOtherSideEditedIsAConflict() {
+        let merge = SharedMerge(
+            local: shared(stage("a"), stage("b", response: "sửa")),
+            base: shared(stage("a"), stage("b")),
+            remote: shared(stage("a"))
+        )
+        #expect(merge.conflicts == ["Chặng “b”"])
+        #expect(merge.keepingLocal.stages.map(\.id) == ["a", "b"])
+        #expect(merge.takingRemote.stages.map(\.id) == ["a"])
+    }
+
+    @Test func newRunFromOneSideWinsOnlyIfTheOtherIsUnchanged() {
+        let base = shared(stage("a", response: "cũ"))
+        let fresh = shared(stage("a"), run: "r2")
+        #expect(SharedMerge(local: base, base: base, remote: fresh).takingRemote == fresh)
+        #expect(SharedMerge(local: fresh, base: base, remote: base).takingRemote == fresh)
+        #expect(SharedMerge(local: shared(stage("a", response: "mới")), base: base, remote: fresh).hasConflicts)
+    }
+
+    @Test func firstSyncWithDifferentContentAsks() {
+        #expect(SharedMerge(local: shared(stage("a")), base: nil, remote: shared(stage("b"))).hasConflicts)
+        #expect(!SharedMerge(local: shared(stage("a")), base: nil, remote: shared(stage("a"))).hasConflicts)
+    }
+
+    @Test func adoptingKeepsSelectionAndMachineOnlyFields() throws {
+        var a = stage("a")
+        a.awaitFile(since: Date(timeIntervalSince1970: 5))
+        var state = try WorkflowState(stages: [a, stage("b")], activeStageID: "b", runID: "r1")
+        try state.adopt(shared(stage("a", response: "máy kia"), stage("b")))
+        #expect(state.activeStageID == "b")
+        #expect(state.stages[0].response == "máy kia")
+        #expect(state.stages[0].progress.awaitingFileSince == Date(timeIntervalSince1970: 5))
+        try state.adopt(shared(stage("a"), run: "r2"))
+        #expect(state.runID == "r2")
+        #expect(state.stages[0].progress.awaitingFileSince == nil)
+    }
+}

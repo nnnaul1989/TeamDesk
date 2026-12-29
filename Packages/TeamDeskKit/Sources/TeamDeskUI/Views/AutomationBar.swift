@@ -58,7 +58,7 @@ struct PendingResponseBar: View {
         }
         .font(.caption).controlSize(.small)
         .padding(8)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         .padding(.bottom, 8)
     }
 }

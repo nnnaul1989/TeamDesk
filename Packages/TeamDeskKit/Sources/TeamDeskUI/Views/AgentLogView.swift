@@ -30,7 +30,7 @@ struct AgentLogView: View {
             Group {
                 switch step.status {
                 case .running: ProgressView().controlSize(.mini)
-                case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red).accessibilityLabel("Lỗi")
+                case .failed: Image(systemName: "xmark.circle").foregroundStyle(Theme.error).accessibilityLabel("Lỗi")
                 case .stopped: Image(systemName: "stop.circle").foregroundStyle(.secondary).accessibilityLabel("Đã dừng")
                 case .done: Image(systemName: step.kind.symbol).foregroundStyle(Theme.brand)
                 }

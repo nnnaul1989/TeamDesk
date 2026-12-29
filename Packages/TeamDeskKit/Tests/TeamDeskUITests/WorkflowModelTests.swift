@@ -69,6 +69,22 @@ private actor FakeInbox: ResultReceiving {
     }
 }
 
+private actor FakeSync: SharedWorkflowSyncing {
+    var file: SharedWorkflow?
+    var writes = 0
+    var unreadable = false
+    func put(_ workflow: SharedWorkflow?) { file = workflow }
+    func breakFile() { unreadable = true }
+    func read(root: URL) throws -> SharedWorkflow? {
+        if unreadable { throw Failure() }
+        return file
+    }
+    func write(_ workflow: SharedWorkflow, root: URL) {
+        file = workflow
+        writes += 1
+    }
+}
+
 private struct FakeRunner: AgentRunning {
     var answer: @Sendable (String, AgentAccess) async throws -> String = { prompt, _ in prompt }
     var asks: [PermissionRequest] = []
@@ -87,10 +103,11 @@ private struct FakeRunner: AgentRunning {
     private let fakes = Fakes()
     private let tracker = FakeTracker()
     private let inbox = FakeInbox()
+    private let sync = FakeSync()
     private let folder = URL(filePath: "/tmp/du-an", directoryHint: .isDirectory)
 
     private func makeModel(delay: Duration = .seconds(60), runner: FakeRunner = FakeRunner()) -> WorkflowModel {
-        WorkflowModel(store: fakes, templateStore: fakes, launcher: fakes, clipboard: fakes, files: fakes, tracker: tracker, inbox: inbox, runner: runner, saveDelay: delay)
+        WorkflowModel(store: fakes, templateStore: fakes, launcher: fakes, clipboard: fakes, files: fakes, tracker: tracker, inbox: inbox, runner: runner, sync: sync, saveDelay: delay)
     }
 
     @Test func typingIsSavedOnce() async throws {
@@ -106,6 +123,15 @@ private struct FakeRunner: AgentRunning {
         model.setResponse("cuối", for: "analyze")
         model.saveNow()
         #expect(fakes.saved.last?.stages[0].response == "cuối")
+    }
+
+    @Test func selectsStageByOneBasedPositionAndIgnoresOutOfRange() {
+        let model = makeModel()
+        model.selectStage(at: 2)
+        #expect(model.state.activeStageID == model.state.stages[1].id)
+        model.selectStage(at: 0)
+        model.selectStage(at: model.state.stages.count + 1)
+        #expect(model.state.activeStageID == model.state.stages[1].id)
     }
 
     @Test func handoffCopiesLaunchesAndKeepsFirstBaseline() async {
@@ -454,5 +480,95 @@ private struct FakeRunner: AgentRunning {
         model.applyEdits(draft.stages)
         #expect(model.activeStage.title == "Tên mới")
         #expect(model.activeStage.response == "về lúc đang sửa")
+    }
+
+    // MARK: - Dùng chung với máy khác
+
+    private func sharingModel() async -> WorkflowModel {
+        let model = makeModel()
+        model.setProjectFolder(folder)
+        model.setSharing(true)
+        await model.syncSharedWorkflow()
+        return model
+    }
+
+    @Test func sharingNeedsAFolderAndWritesTheWorkflow() async {
+        let unset = makeModel()
+        unset.setSharing(true)
+        #expect(!unset.isSharing)
+
+        let model = await sharingModel()
+        #expect(await sync.file == model.state.shared)
+        await model.syncSharedWorkflow()
+        #expect(await sync.writes == 1) // Không đổi gì thì không ghi lại.
+    }
+
+    @Test func receivesChangesFromAnotherMachineAndSendsLocalOnes() async throws {
+        let model = await sharingModel()
+        var other = model.state
+        other.updateStage("review") { $0.enterResponse("từ máy kia") }
+        await sync.put(other.shared)
+        model.setResponse("máy này", for: "analyze")
+        await model.syncSharedWorkflow()
+
+        #expect(model.state.stages.first { $0.id == "review" }?.response == "từ máy kia")
+        #expect(model.state.stages.first { $0.id == "analyze" }?.response == "máy này")
+        #expect(model.lastSyncReceived != nil)
+        #expect(await sync.file == model.state.shared)
+    }
+
+    @Test func togglingEditPermissionDoesNotTouchTheSharedFile() async {
+        let model = await sharingModel()
+        model.setAllowsEdits(true, for: model.activeStage.id)
+        await model.syncSharedWorkflow()
+        #expect(model.activeStage.allowsEditsWithoutAsking)
+        #expect(await sync.writes == 1)
+    }
+
+    @Test func conflictWaitsForChoiceAndKeepsUserText() async throws {
+        let model = await sharingModel()
+        var other = model.state
+        other.updateStage("analyze") { $0.enterResponse("máy kia") }
+        await sync.put(other.shared)
+        model.setResponse("máy này", for: "analyze")
+        await model.syncSharedWorkflow()
+
+        #expect(model.syncConflict?.items.count == 1)
+        #expect(model.activeStage.response == "máy này")
+        await model.syncSharedWorkflow()
+        #expect(await sync.file?.stages.first?.response == "máy kia") // Chưa chọn thì không ghi đè.
+
+        model.resolveSyncConflict(takeRemote: false)
+        await model.syncSharedWorkflow()
+        #expect(model.syncConflict == nil)
+        #expect(await sync.file?.stages.first?.response == "máy này")
+    }
+
+    @Test func takingRemoteFromNewRunReplacesLocalRun() async throws {
+        let model = await sharingModel()
+        var other = model.state
+        try other.start(from: .standard)
+        await sync.put(other.shared)
+        await model.syncSharedWorkflow()
+        #expect(model.state.runID == other.runID)
+    }
+
+    @Test func unreadableFileStopsSyncWithOneNotice() async {
+        let model = await sharingModel()
+        await sync.breakFile()
+        model.setResponse("mới", for: "analyze")
+        await model.syncSharedWorkflow()
+        #expect(model.syncProblem != nil)
+        #expect(model.notice != nil)
+        model.notice = nil
+        await model.syncSharedWorkflow()
+        #expect(model.notice == nil)
+        #expect(await sync.writes == 1)
+    }
+
+    @Test func changingFolderTurnsSharingOff() async {
+        let model = await sharingModel()
+        model.setProjectFolder(URL(filePath: "/tmp/du-an-khac", directoryHint: .isDirectory))
+        #expect(!model.isSharing)
     }
 }

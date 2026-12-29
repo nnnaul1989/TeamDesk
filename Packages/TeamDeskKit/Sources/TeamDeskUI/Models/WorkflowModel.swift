@@ -33,6 +33,14 @@ struct RestoreRequest: Equatable {
     }
 }
 
+/// File dùng chung và máy này cùng sửa một chỗ, chờ người dùng chọn.
+public struct SyncConflict: Equatable, Sendable {
+    let remote: SharedWorkflow
+    let root: URL
+    /// Tên các mục xung đột lúc phát hiện, để hiện trong hộp hỏi.
+    public let items: [String]
+}
+
 /// Nối luật trong `WorkflowState` với giao diện và các dịch vụ hệ thống.
 @MainActor
 @Observable
@@ -49,6 +57,12 @@ public final class WorkflowModel {
     public private(set) var pendingPermission: PendingPermission?
     /// Tiến trình lần chạy gần nhất của từng chặng. Không lưu xuống đĩa.
     private(set) var logs: [String: AgentLog] = [:]
+    /// Xung đột với file dùng chung; trong lúc chờ thì không đồng bộ.
+    public private(set) var syncConflict: SyncConflict?
+    /// Lý do không đồng bộ được ở lần gần nhất.
+    public private(set) var syncProblem: String?
+    /// Lần gần nhất nhận thay đổi từ máy khác.
+    public private(set) var lastSyncReceived: Date?
 
     public let catalog: AgentCatalog
     public let review: ChangeReviewModel
@@ -60,6 +74,8 @@ public final class WorkflowModel {
     @ObservationIgnored private let files: any FileOpening
     @ObservationIgnored private let inbox: any ResultReceiving
     @ObservationIgnored private let runner: any AgentRunning
+    @ObservationIgnored private let sync: any SharedWorkflowSyncing
+    @ObservationIgnored private var isSyncing = false
     @ObservationIgnored private var permissionReply: CheckedContinuation<PermissionDecision, Never>?
     @ObservationIgnored private var permissionMemory = PermissionMemory()
     @ObservationIgnored private var runTask: Task<Void, Never>?
@@ -77,6 +93,7 @@ public final class WorkflowModel {
         tracker: any ChangeTracking,
         inbox: any ResultReceiving,
         runner: any AgentRunning,
+        sync: any SharedWorkflowSyncing,
         saveDelay: Duration = .milliseconds(400)
     ) {
         self.catalog = catalog
@@ -86,6 +103,7 @@ public final class WorkflowModel {
         self.files = files
         self.inbox = inbox
         self.runner = runner
+        self.sync = sync
         self.saveDelay = saveDelay
         renderer = PromptRenderer(catalog: catalog)
         review = ChangeReviewModel(tracker: tracker, files: files)
@@ -184,6 +202,11 @@ public final class WorkflowModel {
     // MARK: - Thao tác
 
     public func select(_ stageID: String) { state.select(stageID) }
+    /// Chọn chặng theo thứ tự đang hiển thị, dùng chỉ số bắt đầu từ 1.
+    public func selectStage(at position: Int) {
+        guard position > 0, state.stages.indices.contains(position - 1) else { return }
+        select(state.stages[position - 1].id)
+    }
     public func toggleActiveStageDone() { state.toggleActiveStageDone() }
     public func assign(_ agentID: String, to stageID: String) { state.updateStage(stageID) { $0.agentID = agentID } }
     public func setResponse(_ text: String, for stageID: String) { state.updateStage(stageID) { $0.enterResponse(text) } }
@@ -204,6 +227,10 @@ public final class WorkflowModel {
         let path = url.standardizedFileURL.path
         guard path != state.projectPath else { return }
         state.projectPath = path
+        // Thư mục mới có thể là dự án khác, nên phải bật lại dùng chung.
+        state.sharing = nil
+        syncConflict = nil
+        syncProblem = nil
         // File kết quả đang chờ nằm ở thư mục cũ.
         for stage in state.stages { state.updateStage(stage.id) { $0.awaitFile(since: nil) } }
     }
@@ -266,6 +293,95 @@ public final class WorkflowModel {
             }
         }
         if received { await review.refresh() }
+    }
+
+    // MARK: - Dùng chung với máy khác
+
+    public var isSharing: Bool { state.sharing != nil }
+
+    /// Bật thì đồng bộ ngay; nếu thư mục đã có luồng khác thì hỏi trước khi ghi đè.
+    func setSharing(_ enabled: Bool) {
+        guard projectFolder != nil, enabled != isSharing else { return }
+        state.sharing = enabled ? SharingState() : nil
+        syncConflict = nil
+        syncProblem = nil
+        lastSyncReceived = nil
+        if enabled { Task { await syncSharedWorkflow() } }
+    }
+
+    /// Gọi lặp lại từ giao diện: nhận thay đổi từ file, gộp, rồi ghi phần của máy này.
+    func syncSharedWorkflow() async {
+        guard let root = projectFolder, isSharing, syncConflict == nil, !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+
+        let remote: SharedWorkflow?
+        do {
+            remote = try await sync.read(root: root)
+        } catch {
+            reportSyncProblem(error.localizedDescription)
+            return
+        }
+        // Người dùng có thể đã đổi thư mục hoặc tắt dùng chung trong lúc đọc.
+        guard root == projectFolder, let base = state.sharing.map(\.base), syncConflict == nil else { return }
+
+        if let remote, remote != base {
+            let merge = SharedMerge(local: state.shared, base: base, remote: remote)
+            guard !merge.hasConflicts else {
+                syncConflict = SyncConflict(remote: remote, root: root, items: merge.conflicts)
+                return
+            }
+            if merge.takingRemote != state.shared { lastSyncReceived = .now }
+            apply(merge.takingRemote, syncedWith: remote)
+        }
+
+        let local = state.shared
+        guard local != state.sharing?.base || remote == nil else {
+            syncProblem = nil
+            return
+        }
+        do {
+            try await sync.write(local, root: root)
+            if root == projectFolder, isSharing { state.sharing?.base = local }
+            syncProblem = nil
+        } catch {
+            reportSyncProblem("Không ghi được \(SharedWorkflow.relativePath). \(error.localizedDescription)")
+        }
+    }
+
+    /// Gộp lại với trạng thái hiện tại, vì kết quả có thể đã về trong lúc hộp hỏi đang mở.
+    func resolveSyncConflict(takeRemote: Bool) {
+        guard let conflict = syncConflict else { return }
+        syncConflict = nil
+        guard conflict.root == projectFolder, let base = state.sharing.map(\.base) else { return }
+        let merge = SharedMerge(local: state.shared, base: base, remote: conflict.remote)
+        let merged = takeRemote ? merge.takingRemote : merge.keepingLocal
+        if merged != state.shared { lastSyncReceived = .now }
+        apply(merged, syncedWith: conflict.remote)
+        Task { await syncSharedWorkflow() }
+    }
+
+    /// Tắt dùng chung thay vì chọn bên nào thắng.
+    func stopSharingAfterConflict() {
+        syncConflict = nil
+        setSharing(false)
+    }
+
+    private func apply(_ merged: SharedWorkflow, syncedWith remote: SharedWorkflow) {
+        if merged.runID != state.runID {
+            // Máy khác bắt đầu lượt mới: kết quả của lượt đang chạy ở đây không còn chỗ dùng.
+            cancelRun()
+            logs = [:]
+        }
+        if merged != state.shared { attempt { try state.adopt(merged) } }
+        state.sharing?.base = remote
+        if let run = activeRun, !state.stages.contains(where: { $0.id == run.stageID }) { cancelRun() }
+    }
+
+    private func reportSyncProblem(_ problem: String) {
+        // Chỉ bật hộp thông báo khi lỗi mới xuất hiện, không lặp lại mỗi lần kiểm tra.
+        if syncProblem != problem { notice = problem }
+        syncProblem = problem
     }
 
     // MARK: - Chạy agent trong Team Desk

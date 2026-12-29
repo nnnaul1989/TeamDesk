@@ -111,7 +111,7 @@ struct ChangesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(Color.green.opacity(0.07))
+            .background(Theme.success.opacity(0.07))
             Rectangle().fill(Theme.separator).frame(height: 1)
         }
     }
@@ -196,8 +196,8 @@ private extension DiffLine.Kind {
 
     var background: Color {
         switch self {
-        case .added: .green.opacity(0.15)
-        case .removed: .red.opacity(0.15)
+        case .added: Theme.success.opacity(0.15)
+        case .removed: Theme.error.opacity(0.15)
         case .gap: .secondary.opacity(0.08)
         case .context: .clear
         }
@@ -215,9 +215,9 @@ private extension FileChange.Kind {
 
     var color: Color {
         switch self {
-        case .added: .green
-        case .modified: .orange
-        case .deleted: .red
+        case .added: Theme.success
+        case .modified: Theme.warning
+        case .deleted: Theme.error
         }
     }
 

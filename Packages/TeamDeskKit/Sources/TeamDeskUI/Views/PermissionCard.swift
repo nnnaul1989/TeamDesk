@@ -15,7 +15,7 @@ struct PermissionCard: View {
                 .font(.headline)
             if request.isOutsideProject {
                 Label("Nằm ngoài thư mục dự án hoặc không rõ vị trí", systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundStyle(.orange)
+                    .font(.callout).foregroundStyle(Theme.warning)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -42,8 +42,8 @@ struct PermissionCard: View {
             }
         }
         .padding(14)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.5), lineWidth: 1))
+        .background(Theme.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.warning.opacity(0.5), lineWidth: 1))
     }
 }
 
