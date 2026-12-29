@@ -27,7 +27,7 @@ Packages/TeamDeskKit/
 
 Chặng, prompt và mẫu riêng sửa ngay trong app: menu **…** cạnh "Luồng công việc", hoặc nút **Sửa prompt**.
 
-Biến trong prompt: `{{id}}` là kết quả của chặng, `{{id.agent}}` là tên app phụ trách chặng đó.
+Biến trong prompt: `{{id}}` là kết quả của chặng, `{{id.agent}}` là tên app phụ trách chặng đó. Đừng dán kết quả vào prompt mẫu: chữ dán không đổi theo kết quả hay lựa chọn mới. Khi prompt không có biến của chặng liền trước, app cảnh báo và có nút **Chèn vào prompt**.
 
 **Chọn phương án:** app dặn agent ghi câu hỏi cần bạn quyết định vào mục `## Cần bạn chọn` (mẫu trong `DecisionQuestion`). Câu hỏi đúng mẫu hiện thành khung chọn phía trên kết quả. Lựa chọn được kèm vào `{{id}}`, nút **Copy kết quả** và góp ý gửi về chặng trước; câu chưa chọn được ghi rõ là chưa quyết định.
 

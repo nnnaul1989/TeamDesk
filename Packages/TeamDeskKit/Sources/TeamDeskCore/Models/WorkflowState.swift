@@ -75,6 +75,30 @@ public struct WorkflowState: Equatable, Sendable {
         runID.map { "\($0)/\(stageID)" } ?? stageID
     }
 
+    /// Chặng liền trước, nếu prompt của chặng đang chọn không lấy kết quả của nó.
+    /// Khi đó câu trả lời và lựa chọn ở chặng trước không tới được agent của chặng này.
+    public var unusedPreviousStage: HandoffStage? {
+        guard let previous = feedbackTargets.first,
+              !activeStage.promptTemplate.contains(previous.resultVariable) else { return nil }
+        return previous
+    }
+
+    /// Đưa kết quả của chặng liền trước vào prompt mẫu bằng biến, để prompt đổi theo kết quả và lựa chọn mới.
+    /// Đoạn dán nguyên văn đúng kết quả đó được thay bằng biến; còn lại thì thêm vào cuối, không bỏ chữ nào.
+    public mutating func insertPreviousResult() {
+        guard let previous = unusedPreviousStage else { return }
+        updateStage(activeStageID) { stage in
+            let pasted = previous.handoffText
+            // Kết quả quá ngắn có thể trùng ngẫu nhiên với chữ người dùng viết.
+            if pasted.count >= 80, let range = stage.promptTemplate.range(of: pasted) {
+                stage.promptTemplate.replaceSubrange(range, with: previous.resultVariable)
+            } else {
+                let separator = stage.promptTemplate.isEmpty ? "" : "\n\n"
+                stage.promptTemplate += "\(separator)Kết quả từ chặng “\(previous.title)”:\n\(previous.resultVariable)"
+            }
+        }
+    }
+
     /// Các chặng đứng trước chặng đang chọn, gần nhất trước.
     public var feedbackTargets: [HandoffStage] { stages.prefix { $0.id != activeStageID }.reversed() }
 

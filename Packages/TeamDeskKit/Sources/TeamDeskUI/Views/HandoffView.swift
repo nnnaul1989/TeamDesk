@@ -100,6 +100,19 @@ struct HandoffView: View {
             .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             .padding(.bottom, 8)
         }
+        if let previous = model.state.unusedPreviousStage {
+            HStack {
+                Label("Prompt chưa có kết quả và lựa chọn từ “\(previous.title)”", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Theme.warning)
+                Spacer()
+                Button("Chèn vào prompt") { model.insertPreviousResult() }
+                    .help("Thêm biến {{\(previous.id)}} vào prompt mẫu. Prompt sẽ tự đổi theo kết quả và lựa chọn mới nhất của chặng đó.")
+            }
+            .font(.callout).controlSize(.small)
+            .padding(8)
+            .background(Theme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.bottom, 8)
+        }
         if !model.missingPromptStages.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")

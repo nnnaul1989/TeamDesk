@@ -15,6 +15,51 @@ private func stage(_ id: String, agent: String = "claude", prompt: String = "", 
         #expect(state.activeStageID == "a")
     }
 
+    @Test func warnsOnlyWhenPreviousResultIsUnused() throws {
+        func unused(_ prompt: String, active: String = "c") throws -> String? {
+            try WorkflowState(stages: [stage("a"), stage("b"), stage("c", prompt: prompt)], activeStageID: active).unusedPreviousStage?.id
+        }
+        #expect(try unused("không có biến") == "b")
+        #expect(try unused("{{a}} {{b.agent}}") == "b") // Tên app không phải kết quả.
+        #expect(try unused("{{b}}") == nil)
+        #expect(try unused("", active: "a") == nil) // Chặng đầu không có chặng trước.
+    }
+
+    @Test func insertedResultFollowsLaterDecisions() throws {
+        let answer = "Kết quả\n## Cần bạn chọn\n### Màu?\n- [ ] Xanh\n- [ ] Đỏ"
+        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "Làm đi")], activeStageID: "b")
+        state.insertPreviousResult()
+        #expect(state.activeStage.promptTemplate.hasPrefix("Làm đi\n\n"))
+        #expect(state.unusedPreviousStage == nil)
+        let once = state
+        state.insertPreviousResult()
+        #expect(state == once) // Bấm lại không chèn hai lần.
+
+        let renderer = PromptRenderer(catalog: .standard)
+        for choice in ["Xanh", "Đỏ"] {
+            state.updateStage("a") { $0.decide(choice, for: $0.questions[0]) }
+            #expect(renderer.render(state.activeStage, in: state).contains("- Màu? → \(choice)"))
+        }
+    }
+
+    @Test func insertingReplacesAnExactPastedCopyWithoutChangingThePrompt() throws {
+        let answer = String(repeating: "Kết quả dài. ", count: 10)
+        var state = try WorkflowState(stages: [stage("a", response: answer), stage("b", prompt: "Trước\n\(answer)\nSau")], activeStageID: "b")
+        let renderer = PromptRenderer(catalog: .standard)
+        let before = renderer.render(state.activeStage, in: state)
+        state.insertPreviousResult()
+        #expect(state.activeStage.promptTemplate == "Trước\n{{a}}\nSau")
+        #expect(renderer.render(state.activeStage, in: state) == before)
+    }
+
+    @Test func builtInWorkflowUsesEveryPreviousResult() {
+        var state = WorkflowState.standard
+        for stage in state.stages {
+            state.select(stage.id)
+            #expect(state.unusedPreviousStage == nil)
+        }
+    }
+
     @Test func reopeningStaysOnStage() throws {
         var state = try WorkflowState(stages: [stage("a", done: true), stage("b")])
         state.toggleActiveStageDone()

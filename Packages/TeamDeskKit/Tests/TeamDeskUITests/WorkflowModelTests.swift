@@ -134,6 +134,21 @@ private struct FakeRunner: AgentRunning {
         #expect(model.state.activeStageID == model.state.stages[1].id)
     }
 
+    @Test func insertedPreviousResultIsCopiedWithThePrompt() async {
+        let model = makeModel()
+        model.setResponse("phân tích mới", for: "analyze")
+        model.select("review")
+        var stages = model.state.stages
+        stages[1].promptTemplate = "chữ dán cố định"
+        model.applyEdits(stages)
+        #expect(model.state.unusedPreviousStage?.id == "analyze")
+        model.insertPreviousResult()
+        #expect(model.state.unusedPreviousStage == nil)
+        await model.handOffActiveStage()
+        #expect(fakes.copied.last?.contains("chữ dán cố định") == true)
+        #expect(fakes.copied.last?.contains("phân tích mới") == true)
+    }
+
     @Test func handoffCopiesLaunchesAndKeepsFirstBaseline() async {
         let model = makeModel()
         model.setProjectFolder(folder)

@@ -218,6 +218,7 @@ public final class WorkflowModel {
         state.sendFeedback(to: stageID)
     }
     func decide(_ answer: String, for question: DecisionQuestion) { state.updateStage(state.activeStageID) { $0.decide(answer, for: question) } }
+    func insertPreviousResult() { state.insertPreviousResult() }
     func discardFeedback() { state.updateStage(state.activeStageID) { $0.discardFeedback() } }
     func resolvePendingResponse(accept: Bool) {
         state.updateStage(state.activeStageID) { $0.resolvePendingResponse(accept: accept) }

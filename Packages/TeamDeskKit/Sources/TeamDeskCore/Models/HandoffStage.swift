@@ -126,6 +126,9 @@ public struct HandoffStage: Identifiable, Codable, Equatable, Sendable {
         return response + "\n\n## Quyết định của người dùng\n" + lines.joined(separator: "\n")
     }
 
+    /// Biến lấy `handoffText` của chặng này trong prompt, xem `PromptRenderer`.
+    var resultVariable: String { "{{\(id)}}" }
+
     // MARK: - Tiến độ
 
     /// Cùng nội dung nhưng chưa có kết quả.
